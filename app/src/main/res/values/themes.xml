@@ -1,0 +1,15 @@
+<resources>
+    <style name="Base.Theme.FORGE" parent="Theme.Material3.DayNight.NoActionBar" />
+
+    <style name="Theme.FORGE" parent="Base.Theme.FORGE">
+        <item name="android:windowBackground">#090A0D</item>
+    </style>
+
+    <style name="Theme.FORGE.Splash" parent="Theme.FORGE">
+        <item name="android:windowSplashScreenBackground">#090A0D</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#090A0D</item>
+        <item name="android:statusBarColor">#090A0D</item>
+        <item name="android:navigationBarColor">#090A0D</item>
+    </style>
+</resources>
