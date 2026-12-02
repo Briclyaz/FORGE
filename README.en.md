@@ -1,12 +1,8 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branding/png/forge-icon-dark-rounded.png">
-  <source media="(prefers-color-scheme: light)" srcset="branding/png/forge-icon-white-rounded.png">
-  <img alt="FORGE Logo" src="branding/png/forge-icon-dark-rounded.png" width="112" />
-</picture>
+<img src="branding/png/forge-github-banner-en.png" alt="FORGE — Smart Strength Training Log" width="100%" />
 
-<h1>FORGE</h1>
+<br /><br />
 
 <p>
   <strong>100% offline Android strength training companion for set-by-set tracking, scientific RPE/RIR autoregulation,<br />

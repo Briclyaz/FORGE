@@ -14,6 +14,7 @@
 | `forge-icon-monochrome-black` | Монохромный чёрный знак (печать / светлый фон) | Прозрачный |
 | `forge-logo-horizontal-dark` | Горизонтальный логотип для тёмной темы README | Тёмный карбон (`#090A0D`) |
 | `forge-logo-horizontal-light` | Горизонтальный логотип для светлой темы README | Белый (`#FFFFFF`) |
-| `forge-github-banner` | Обложка репозитория / GitHub Social Preview (`1280×640`) | Тёмный карбон + сетка |
+| `forge-github-banner` | Обложка репозитория / GitHub Social Preview (`1280×640`, RU) | Тёмный карбон + сетка |
+| `forge-github-banner-en` | Обложка репозитория / GitHub Social Preview (`1280×640`, EN) | Тёмный карбон + сетка |
 
 Все векторные исходники находятся в [svg/](svg/), готовые растры в высоком разрешении (`1024×1024`, `1600×500`, `1280×640`) — в [png/](png/).
