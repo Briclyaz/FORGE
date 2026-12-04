@@ -1,5 +1,7 @@
 package com.example.forge.data.repository
 
+import android.content.Context
+import com.example.forge.data.local.ExerciseAssetCatalog
 import com.example.forge.data.local.ForgeDatabase
 import com.example.forge.data.local.SeedCatalog
 import com.example.forge.data.local.entity.BodyMeasurementEntity
@@ -38,7 +40,8 @@ import java.util.UUID
 
 class GymRepository(
     private val db: ForgeDatabase,
-    val prefs: UserPreferencesRepository
+    val prefs: UserPreferencesRepository,
+    private val appContext: Context? = null
 ) {
     private val gymDao = db.gymProfileDao()
     private val exerciseDao = db.exerciseDao()
@@ -62,8 +65,51 @@ class GymRepository(
         if (gymDao.getAll().isEmpty()) {
             gymDao.upsertAll(SeedCatalog.defaultGymProfiles())
         }
-        if (exerciseDao.getAll().isEmpty()) {
-            exerciseDao.insertAllIgnore(SeedCatalog.defaultExercises())
+        val existing = exerciseDao.getAll()
+        val assetPayload = appContext?.let { ExerciseAssetCatalog.load(it) }
+        if (existing.isEmpty()) {
+            val baseSeed = SeedCatalog.defaultExercises().map { ex ->
+                val patch = assetPayload?.seedMedia?.get(ex.id)
+                if (patch != null) {
+                    ex.copy(
+                        mediaKey = patch.mediaKey,
+                        instructionsEn = patch.instructionsEn
+                    )
+                } else {
+                    ex
+                }
+            }
+            exerciseDao.insertAllIgnore(baseSeed)
+            if (assetPayload != null) {
+                val extras = assetPayload.extraExercises.mapNotNull { ExerciseAssetCatalog.toEntity(it) }
+                if (extras.isNotEmpty()) {
+                    exerciseDao.insertAllIgnore(extras)
+                }
+            }
+        } else if (assetPayload != null) {
+            val existingById = existing.associateBy { it.id }
+            assetPayload.seedMedia.forEach { (id, patch) ->
+                val cur = existingById[id]
+                if (cur != null && (cur.mediaKey != patch.mediaKey || (cur.instructionsEn.isBlank() && patch.instructionsEn.isNotBlank()))) {
+                    exerciseDao.updateMediaAndEn(
+                        id = id,
+                        mediaKey = patch.mediaKey,
+                        instructionsEn = patch.instructionsEn.ifBlank { cur.instructionsEn }
+                    )
+                }
+            }
+            val missingExtras = assetPayload.extraExercises
+                .filter { it.id !in existingById }
+                .mapNotNull { ExerciseAssetCatalog.toEntity(it) }
+            if (missingExtras.isNotEmpty()) {
+                exerciseDao.insertAllIgnore(missingExtras)
+            }
+            assetPayload.extraExercises.forEach { dto ->
+                val cur = existingById[dto.id]
+                if (cur != null && !cur.isCustom && (cur.nameRu != dto.nameRu || cur.instructionsRu != dto.instructionsRu)) {
+                    exerciseDao.updateLocalizedRu(dto.id, dto.nameRu, dto.instructionsRu)
+                }
+            }
         }
         if (programDao.getAllPrograms().isEmpty()) {
             val bundle = SeedCatalog.defaultPrograms()

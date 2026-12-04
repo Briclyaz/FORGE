@@ -43,6 +43,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import com.example.forge.ui.components.ExerciseAnimatedPreview
+import com.example.forge.ui.components.ExerciseThumbnail
+import com.example.forge.ui.components.MuscleMapDiagram
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -815,6 +818,8 @@ private fun ExerciseCatalogPane(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    ExerciseThumbnail(mediaKey = ex.mediaKey, size = 46.dp)
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(s.exerciseName(ex), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -932,6 +937,21 @@ private fun ExerciseDetailSheet(
                 Text(s.catalog.secondaryMusclesLabel(s.secondaryMuscles(exercise.secondaryMusclesCsv)), fontSize = 12.sp, color = p.ink2)
             }
             Text(s.catalog.trackingModeLabel(s.enums.weightMode(exercise.weightMode)), fontSize = 12.sp, color = p.ink2)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ExerciseAnimatedPreview(
+                    mediaKey = exercise.mediaKey,
+                    modifier = Modifier.weight(1.15f)
+                )
+                MuscleMapDiagram(
+                    primaryMuscle = exercise.primaryMuscle,
+                    secondaryMusclesCsv = exercise.secondaryMusclesCsv,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
             val cues = s.exerciseInstructions(exercise)
             if (cues.isNotBlank()) {

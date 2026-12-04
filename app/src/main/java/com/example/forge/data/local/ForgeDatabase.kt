@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.forge.data.local.dao.ExerciseDao
 import com.example.forge.data.local.dao.GymProfileDao
 import com.example.forge.data.local.dao.ProgramDao
@@ -34,7 +36,7 @@ import com.example.forge.data.local.entity.WorkoutSessionEntity
         DailyTrackerEntity::class,
         BodyMeasurementEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -49,13 +51,22 @@ abstract class ForgeDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: ForgeDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE exercises ADD COLUMN instructionsEn TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE exercises ADD COLUMN mediaKey TEXT")
+            }
+        }
+
         fun getInstance(context: Context): ForgeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     ForgeDatabase::class.java,
                     "forge.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build().also { INSTANCE = it }
             }
         }
     }

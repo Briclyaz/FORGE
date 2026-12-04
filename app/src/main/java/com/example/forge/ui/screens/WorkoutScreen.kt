@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -90,6 +91,7 @@ import com.example.forge.domain.model.WeightMode
 import com.example.forge.ui.AppViewModel
 import com.example.forge.ui.WorkoutFinishSummary
 import com.example.forge.ui.components.BarbellVisualizerCard
+import com.example.forge.ui.components.ExerciseTechniqueBottomSheet
 import com.example.forge.ui.components.GymKeypadBottomSheet
 import com.example.forge.ui.components.MotionSpecs
 import com.example.forge.ui.components.ForgeCard
@@ -529,6 +531,7 @@ private fun ActiveWorkoutView(
     var rpeSheetTarget by remember { mutableStateOf<Triple<SessionExerciseWithDetails, SetLogEntity, Boolean>?>(null) }
     var keypadTarget by remember { mutableStateOf<KeypadTarget?>(null) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
+    var techniqueExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
 
     val sortedExercises = remember(session) {
         session.exercises.sortedBy { it.sessionExercise.orderIndex }
@@ -597,7 +600,8 @@ private fun ActiveWorkoutView(
                     },
                     onSwapExercise = { swapTarget = exItem },
                     onDeleteExercise = { vm.deleteSessionExercise(exItem.sessionExercise.id) },
-                    onOpenBarbellModal = { w -> barbellSheetData = w to exItem.exercise }
+                    onOpenBarbellModal = { w -> barbellSheetData = w to exItem.exercise },
+                    onShowTechnique = { techniqueExercise = exItem.exercise }
                 )
             }
 
@@ -701,6 +705,13 @@ private fun ActiveWorkoutView(
         )
     }
 
+    techniqueExercise?.let { ex ->
+        ExerciseTechniqueBottomSheet(
+            exercise = ex,
+            onDismiss = { techniqueExercise = null }
+        )
+    }
+
     if (showDiscardConfirm) {
         AlertDialog(
             onDismissRequest = { showDiscardConfirm = false },
@@ -738,7 +749,8 @@ private fun ActiveExerciseCard(
     onAddSet: () -> Unit,
     onSwapExercise: () -> Unit,
     onDeleteExercise: () -> Unit,
-    onOpenBarbellModal: (Float) -> Unit
+    onOpenBarbellModal: (Float) -> Unit,
+    onShowTechnique: () -> Unit
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
@@ -823,6 +835,9 @@ private fun ActiveExerciseCard(
                             style = ForgeTheme.tabular
                         )
                     }
+                }
+                IconButton(onClick = onShowTechnique, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.PlayCircleOutline, contentDescription = s.catalog.techniqueHeader, tint = p.accent, modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onSwapExercise, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Rounded.SwapHoriz, contentDescription = s.common.swapContentDesc, tint = p.ink2, modifier = Modifier.size(18.dp))

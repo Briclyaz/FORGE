@@ -41,6 +41,8 @@ data class ExerciseEntity(
     val defaultBarKg: Float? = null, // null = inherit from active GymProfile
     val unilateralMultiplier: Int = 1,
     val instructionsRu: String = "",
+    val instructionsEn: String = "",
+    val mediaKey: String? = null,
     val baseExerciseId: String? = null,
     val baseCoef: Float = 1.0f,
     val manual1RM: Float? = null,

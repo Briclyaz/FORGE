@@ -34,7 +34,7 @@ object ExerciseCatalogI18n {
         extraPacksByLang[lang]?.tipsById?.get(ex.id)?.let { return it }
         return when (lang) {
             AppLanguage.RU -> ex.instructionsRu
-            AppLanguage.EN -> tipEnById[ex.id] ?: ex.instructionsRu
+            AppLanguage.EN -> ex.instructionsEn.ifBlank { tipEnById[ex.id] ?: ex.instructionsRu }
         }
     }
 

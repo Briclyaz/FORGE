@@ -14,7 +14,7 @@ class ForgeApp : Application() {
 
     val database: ForgeDatabase by lazy { ForgeDatabase.getInstance(this) }
     val preferencesRepository: UserPreferencesRepository by lazy { UserPreferencesRepository(this) }
-    val repository: GymRepository by lazy { GymRepository(database, preferencesRepository) }
+    val repository: GymRepository by lazy { GymRepository(database, preferencesRepository, this) }
 
     override fun onCreate() {
         super.onCreate()

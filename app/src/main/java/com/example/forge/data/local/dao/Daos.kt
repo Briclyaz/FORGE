@@ -76,6 +76,12 @@ interface ExerciseDao {
     @Query("UPDATE exercises SET baseCoef = :coef WHERE id = :id")
     suspend fun updateBaseCoef(id: String, coef: Float)
 
+    @Query("UPDATE exercises SET mediaKey = :mediaKey, instructionsEn = :instructionsEn WHERE id = :id")
+    suspend fun updateMediaAndEn(id: String, mediaKey: String?, instructionsEn: String)
+
+    @Query("UPDATE exercises SET nameRu = :nameRu, instructionsRu = :instructionsRu WHERE id = :id AND isCustom = 0")
+    suspend fun updateLocalizedRu(id: String, nameRu: String, instructionsRu: String)
+
     @Query("DELETE FROM exercises WHERE id = :id AND isCustom = 1")
     suspend fun deleteCustom(id: String)
 }
