@@ -340,7 +340,7 @@ val StringsRu = AppStrings(
     ),
     info = InfoStrings(
         aboutTitle = "О приложении FORGE",
-        versionTag = "v0.1",
+        versionTag = "v0.2 BETA",
         aboutDescription = "FORGE — это универсальный офлайн-ассистент для тренировок в тренажёрном зале и дома. Приложение создано для того, чтобы сделать силовой и фитнес-прогресс понятным, точным и максимально удобным прямо во время работы с весами.",
         goalsHeader = "ЦЕЛИ И ЗАДАЧИ",
         goalBullets = listOf(

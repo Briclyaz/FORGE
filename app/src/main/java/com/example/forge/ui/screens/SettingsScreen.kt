@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.forge.BuildConfig
 import com.example.forge.data.local.entity.GymProfileEntity
 import com.example.forge.data.preferences.UserPreferences
 import com.example.forge.domain.i18n.AppLanguage
@@ -549,6 +550,23 @@ fun AppInfoPane(
                     }
                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = p.ink3, modifier = Modifier.size(16.dp))
                 }
+            }
+        }
+
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "FORGE v${BuildConfig.VERSION_NAME}",
+                    fontSize = 12.sp,
+                    color = p.ink3,
+                    fontWeight = FontWeight.Medium,
+                    style = ForgeTheme.tabular
+                )
             }
         }
     }
