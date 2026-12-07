@@ -3,6 +3,8 @@ package com.example.forge.domain.update
 import com.example.forge.data.update.GitHubAssetDto
 import com.example.forge.data.update.GitHubReleaseDto
 import com.example.forge.data.update.GitHubUpdateManager
+import com.example.forge.data.update.UpdateManifestDto
+import com.example.forge.data.update.UpdateManifestEntryDto
 import com.example.forge.domain.model.UpdateChannel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,5 +91,42 @@ class VersionComparatorTest {
         assertEquals(UpdateChannel.BETA, UpdateChannel.defaultForVersion("0.3-rc1"))
         assertEquals(UpdateChannel.STABLE, UpdateChannel.defaultForVersion("0.2"))
         assertEquals(UpdateChannel.STABLE, UpdateChannel.defaultForVersion("1.0.0"))
+    }
+
+    @Test
+    fun selectFromManifestPicksCorrectReleasePerChannelWithoutApiCalls() {
+        val manifest = UpdateManifestDto(
+            stable = UpdateManifestEntryDto(
+                tagName = "v0.4",
+                releaseName = "FORGE v0.4",
+                changelog = "Stable notes",
+                isPreRelease = false,
+                apkName = "FORGE-v0.4.apk",
+                apkUrl = "https://github.com/Briclyaz/FORGE/releases/download/v0.4/FORGE-v0.4.apk",
+                apkSizeBytes = 12_000_000L
+            ),
+            beta = UpdateManifestEntryDto(
+                tagName = "v0.4.1-beta",
+                releaseName = "FORGE v0.4.1-beta",
+                changelog = "Beta notes",
+                isPreRelease = true,
+                apkName = "FORGE-v0.4.1-beta.apk",
+                apkUrl = "https://github.com/Briclyaz/FORGE/releases/download/v0.4.1-beta/FORGE-v0.4.1-beta.apk",
+                apkSizeBytes = 12_100_000L
+            )
+        )
+
+        val betaPick = GitHubUpdateManager.selectFromManifest(manifest, UpdateChannel.BETA, "0.4 BETA")
+        assertNotNull(betaPick)
+        assertEquals("v0.4.1-beta", betaPick?.tagName)
+        assertEquals("Beta notes", betaPick?.changelog)
+
+        val stablePick = GitHubUpdateManager.selectFromManifest(manifest, UpdateChannel.STABLE, "0.3")
+        assertNotNull(stablePick)
+        assertEquals("v0.4", stablePick?.tagName)
+        assertFalse(stablePick?.isPreRelease == true)
+
+        val alreadyLatest = GitHubUpdateManager.selectFromManifest(manifest, UpdateChannel.BETA, "0.4.1 BETA")
+        assertNull(alreadyLatest)
     }
 }

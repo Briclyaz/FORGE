@@ -24,6 +24,27 @@ import java.net.URL
 import kotlin.coroutines.coroutineContext
 
 @Serializable
+data class UpdateManifestDto(
+    val schemaVersion: Int = 1,
+    val updatedAt: String = "",
+    val stable: UpdateManifestEntryDto? = null,
+    val beta: UpdateManifestEntryDto? = null
+)
+
+@Serializable
+data class UpdateManifestEntryDto(
+    val tagName: String,
+    val releaseName: String = "",
+    val changelog: String = "",
+    val isPreRelease: Boolean = false,
+    val publishedAt: String = "",
+    val htmlUrl: String = "",
+    val apkName: String,
+    val apkUrl: String,
+    val apkSizeBytes: Long = 0L
+)
+
+@Serializable
 data class GitHubReleaseDto(
     @SerialName("tag_name") val tagName: String,
     @SerialName("name") val name: String = "",
@@ -65,17 +86,52 @@ sealed interface UpdateCheckResult {
 object GitHubUpdateManager {
     private const val REPO_OWNER = "Briclyaz"
     private const val REPO_NAME = "FORGE"
-    private const val RELEASES_ENDPOINT = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=15"
+    private const val MANIFEST_RAW_ENDPOINT =
+        "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/releases-meta/update.json"
+    private const val MANIFEST_JSDELIVR_ENDPOINT =
+        "https://cdn.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@releases-meta/update.json"
+    private const val RELEASES_ENDPOINT =
+        "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=15"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 15_000
     private const val MAX_REDIRECTS = 5
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * Checks for updates using zero-rate-limit CDN manifests first (immune to mobile CGNAT/VPN
+     * GitHub API rate limits), falling back to GitHub REST API only if CDN endpoints fail.
+     */
     suspend fun checkForUpdate(
         channel: UpdateChannel,
         currentVersionName: String = BuildConfig.VERSION_NAME
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
+        val cacheBuster = System.currentTimeMillis() / 60_000L
+        val manifestUrls = listOf(
+            "$MANIFEST_RAW_ENDPOINT?t=$cacheBuster",
+            "$MANIFEST_JSDELIVR_ENDPOINT?t=$cacheBuster"
+        )
+
+        var lastError: Throwable? = null
+        for (url in manifestUrls) {
+            try {
+                val manifest = fetchManifest(url, currentVersionName)
+                if (manifest != null) {
+                    val best = selectFromManifest(manifest, channel, currentVersionName)
+                    return@withContext if (best != null) {
+                        UpdateCheckResult.UpdateAvailable(best)
+                    } else {
+                        UpdateCheckResult.UpToDate
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+
+        // Fallback to GitHub REST API if CDN manifest is unavailable
         try {
             val conn = (URL(RELEASES_ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -112,8 +168,66 @@ object GitHubUpdateManager {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            UpdateCheckResult.Error(message = t.message ?: t::class.java.simpleName)
+            val err = t.message ?: lastError?.message ?: t::class.java.simpleName
+            UpdateCheckResult.Error(message = err)
         }
+    }
+
+    private fun fetchManifest(url: String, currentVersionName: String): UpdateManifestDto? {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            useCaches = false
+            setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("User-Agent", "FORGE-Android/$currentVersionName")
+        }
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) return null
+            val bodyText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            json.decodeFromString<UpdateManifestDto>(bodyText)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    internal fun selectFromManifest(
+        manifest: UpdateManifestDto,
+        channel: UpdateChannel,
+        currentVersionName: String
+    ): UpdateReleaseInfo? {
+        val currentVersion = VersionComparator.parseOrNull(currentVersionName) ?: return null
+        val candidates = when (channel) {
+            UpdateChannel.STABLE -> listOfNotNull(manifest.stable)
+            UpdateChannel.BETA -> listOfNotNull(manifest.beta, manifest.stable)
+        }.mapNotNull { entry ->
+            if (entry.apkUrl.isBlank()) return@mapNotNull null
+            val preRelease = entry.isPreRelease || VersionComparator.looksPreRelease(entry.tagName, entry.releaseName)
+            if (channel == UpdateChannel.STABLE && preRelease) return@mapNotNull null
+            val parsed = VersionComparator.parseBest(entry.tagName, entry.releaseName) ?: return@mapNotNull null
+            if (parsed <= currentVersion) return@mapNotNull null
+            Triple(entry, parsed, preRelease)
+        }
+
+        val best = candidates.maxWithOrNull(compareBy<Triple<UpdateManifestEntryDto, ParsedAppVersion, Boolean>> { it.second }.thenBy { it.first.publishedAt })
+            ?: return null
+
+        val entry = best.first
+        val cleanTag = entry.tagName.trim()
+        val display = if (cleanTag.startsWith("v", ignoreCase = true)) cleanTag else "v$cleanTag"
+        return UpdateReleaseInfo(
+            tagName = cleanTag,
+            displayVersion = display,
+            releaseName = entry.releaseName.ifBlank { display },
+            changelog = entry.changelog.trim(),
+            isPreRelease = best.third,
+            publishedAt = entry.publishedAt,
+            htmlUrl = entry.htmlUrl,
+            apkName = entry.apkName,
+            apkUrl = entry.apkUrl,
+            apkSizeBytes = entry.apkSizeBytes
+        )
     }
 
     internal fun selectLatestUpdate(

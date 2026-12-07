@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.forge"
         minSdk = 31
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.4 BETA"
+        versionCode = 5
+        versionName = "0.4.1 BETA"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

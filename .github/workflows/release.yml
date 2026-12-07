@@ -89,3 +89,78 @@ jobs:
           body_path: docs/RELEASE_NOTES.md
           files: |
             ${{ steps.meta.outputs.apk_path }}
+
+      - name: Update CDN release manifest (releases-meta/update.json)
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          APK_PATH: ${{ steps.meta.outputs.apk_path }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, subprocess, tempfile
+
+          tag = os.environ["TAG"]
+          is_pre = os.environ["PRERELEASE"].lower() == "true"
+          apk_name = os.path.basename(os.environ["APK_PATH"])
+          apk_size = os.path.getsize(os.environ["APK_PATH"])
+          repo = os.environ["REPO"]
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          notes_path = "docs/RELEASE_NOTES.md"
+          changelog = open(notes_path, "r", encoding="utf-8").read().strip() if os.path.exists(notes_path) else ""
+
+          entry = {
+              "tagName": tag,
+              "releaseName": f"FORGE {tag}",
+              "changelog": changelog,
+              "isPreRelease": is_pre,
+              "publishedAt": now_iso,
+              "htmlUrl": f"https://github.com/{repo}/releases/tag/{tag}",
+              "apkName": apk_name,
+              "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/{apk_name}",
+              "apkSizeBytes": apk_size,
+          }
+
+          manifest = {"schemaVersion": 1, "updatedAt": now_iso, "stable": None, "beta": None}
+          # Load previous manifest from releases-meta branch if it exists
+          res = subprocess.run(
+              ["git", "fetch", "origin", "releases-meta"],
+              capture_output=True, text=True
+          )
+          if res.returncode == 0:
+              show = subprocess.run(
+                  ["git", "show", "origin/releases-meta:update.json"],
+                  capture_output=True, text=True
+              )
+              if show.returncode == 0 and show.stdout.strip():
+                  try:
+                      prev = json.loads(show.stdout)
+                      manifest["stable"] = prev.get("stable")
+                      manifest["beta"] = prev.get("beta")
+                  except Exception:
+                      pass
+
+          manifest["beta"] = entry
+          if not is_pre:
+              manifest["stable"] = entry
+
+          with tempfile.TemporaryDirectory() as tmp:
+              subprocess.run(["git", "init", "-b", "releases-meta", tmp], check=True)
+              subprocess.run(["git", "-C", tmp, "config", "user.name", "github-actions[bot]"], check=True)
+              subprocess.run(["git", "-C", tmp, "config", "user.email", "github-actions[bot]@users.noreply.github.com"], check=True)
+              with open(os.path.join(tmp, "update.json"), "w", encoding="utf-8") as f:
+                  json.dump(manifest, f, ensure_ascii=False, indent=2)
+              subprocess.run(["git", "-C", tmp, "add", "update.json"], check=True)
+              subprocess.run(["git", "-C", tmp, "commit", "-m", f"Update release manifest for {tag}"], check=True)
+              origin_url = subprocess.check_output(["git", "remote", "get-url", "origin"], text=True).strip()
+              auth_header = subprocess.run(
+                  ["git", "config", "--get", "http.https://github.com/.extraheader"],
+                  capture_output=True, text=True
+              ).stdout.strip()
+              push_cmd = ["git", "-C", tmp]
+              if auth_header:
+                  push_cmd += ["-c", f"http.https://github.com/.extraheader={auth_header}"]
+              push_cmd += ["push", "--force", origin_url, "releases-meta:releases-meta"]
+              subprocess.run(push_cmd, check=True)
+          PY
