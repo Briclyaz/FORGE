@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -131,6 +132,7 @@ fun WorkoutScreen(
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
+    val context = LocalContext.current
 
     val unit = prefs.weightUnit
     val unitLabel = s.weightUnitShort(unit)
@@ -171,6 +173,30 @@ fun WorkoutScreen(
                                 fontSize = 13.sp
                             )
                         }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            vm.shareWorkoutCard(context, finishSummary.sessionId, finishSummary.newPrCount)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, p.accent.copy(alpha = 0.55f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            tint = p.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = s.analytics.shareWorkoutCardBtn,
+                            color = p.accent,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
                     }
                 }
             },

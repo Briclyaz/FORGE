@@ -94,6 +94,11 @@ object BodyMetricsEngine {
         return ((vals.average() * 100.0).roundToInt() / 100f)
     }
 
+    fun calcKcal(proteinG: Int?, fatG: Int?, carbsG: Int?): Int =
+        (proteinG ?: 0).coerceAtLeast(0) * 4 +
+            (fatG ?: 0).coerceAtLeast(0) * 9 +
+            (carbsG ?: 0).coerceAtLeast(0) * 4
+
     fun calcNutritionSummary(
         proteinG: Int?,
         fatG: Int?,
@@ -105,9 +110,7 @@ object BodyMetricsEngine {
     ): DayNutritionSummary {
         val hasAnyMacro = proteinG != null || fatG != null || carbsG != null
         val p = proteinG ?: 0
-        val f = fatG ?: 0
-        val c = carbsG ?: 0
-        val kcal = if (hasAnyMacro) p * 4 + f * 9 + c * 4 else null
+        val kcal = if (hasAnyMacro) calcKcal(proteinG, fatG, carbsG) else null
         val diff = kcal?.let { it - targetKcal }
         val protKg = if (hasAnyMacro && bodyWeightKg > 0f) {
             ((p / bodyWeightKg) * 100f).roundToInt() / 100f

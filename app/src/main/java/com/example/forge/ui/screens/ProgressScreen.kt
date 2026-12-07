@@ -1,5 +1,6 @@
 package com.example.forge.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,10 +25,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,10 +61,15 @@ import androidx.compose.ui.unit.sp
 import com.example.forge.data.local.entity.BodyMeasurementEntity
 import com.example.forge.data.local.entity.DailyTrackerEntity
 import com.example.forge.data.local.entity.ExerciseEntity
+import com.example.forge.data.local.entity.MealPresetEntity
+import com.example.forge.data.local.entity.ProgramWithDays
+import com.example.forge.data.local.entity.ProgressPhotoEntity
 import com.example.forge.data.local.entity.SessionExerciseWithDetails
 import com.example.forge.data.local.entity.SetLogEntity
 import com.example.forge.data.local.entity.WorkoutSessionWithDetails
 import com.example.forge.data.preferences.UserPreferences
+import com.example.forge.domain.i18n.AppLanguage
+import com.example.forge.domain.math.AdaptiveTdeeEngine
 import com.example.forge.domain.math.BarbellPlateSolver
 import com.example.forge.domain.math.BodyMetricsEngine
 import com.example.forge.domain.math.MuscleRecoveryEngine
@@ -72,6 +81,7 @@ import com.example.forge.domain.model.SetType
 import com.example.forge.domain.model.WeightMode
 import com.example.forge.domain.model.WeightUnit
 import com.example.forge.ui.AppViewModel
+import com.example.forge.ui.components.ActivityHeatmapCard
 import com.example.forge.ui.components.BarChartCard
 import com.example.forge.ui.components.ChartPoint
 import com.example.forge.ui.components.GymKeypadBottomSheet
@@ -81,6 +91,8 @@ import com.example.forge.ui.components.MacroDonutRow
 import com.example.forge.ui.components.MuscleHeatmapCard
 import com.example.forge.ui.components.MuscleImbalanceCard
 import com.example.forge.ui.components.ForgeCard
+import com.example.forge.ui.components.PeriodComparisonCard
+import com.example.forge.ui.components.ProgressPhotoSection
 import com.example.forge.ui.components.RpePickerBottomSheet
 import com.example.forge.ui.components.SegmentedRow
 import com.example.forge.ui.theme.ForgeTheme
@@ -97,10 +109,13 @@ import kotlin.math.roundToInt
 @Composable
 fun ProgressScreen(
     vm: AppViewModel,
+    activeProgram: ProgramWithDays?,
     completedSessions: List<WorkoutSessionWithDetails>,
     exercises: List<ExerciseEntity>,
     trackerDays: List<DailyTrackerEntity>,
     measurements: List<BodyMeasurementEntity>,
+    progressPhotos: List<ProgressPhotoEntity>,
+    mealPresets: List<MealPresetEntity>,
     prefs: UserPreferences,
     onOpenWorkoutTab: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -133,6 +148,7 @@ fun ProgressScreen(
         when (tabs[safeIdx]) {
             s.progress.tabAnalytics -> AnalyticsPane(
                 vm = vm,
+                activeProgram = activeProgram,
                 completedSessions = completedSessions,
                 exercises = exercises,
                 trackerDays = trackerDays,
@@ -143,12 +159,14 @@ fun ProgressScreen(
                 vm = vm,
                 completedSessions = completedSessions,
                 trackerDays = trackerDays,
+                mealPresets = mealPresets,
                 prefs = prefs
             )
             s.progress.tabMeasurements -> MeasurementsPane(
                 vm = vm,
                 measurements = measurements,
                 trackerDays = trackerDays,
+                progressPhotos = progressPhotos,
                 prefs = prefs
             )
         }
@@ -158,6 +176,7 @@ fun ProgressScreen(
 @Composable
 private fun AnalyticsPane(
     vm: AppViewModel,
+    activeProgram: ProgramWithDays?,
     completedSessions: List<WorkoutSessionWithDetails>,
     exercises: List<ExerciseEntity>,
     trackerDays: List<DailyTrackerEntity>,
@@ -221,6 +240,7 @@ private fun AnalyticsPane(
 
     val unit = prefs.weightUnit
     val unitLabel = s.weightUnitShort(unit)
+    val exercisesById = remember(exercises) { exercises.associateBy { it.id } }
     val muscleStatuses = remember(completedSessions) {
         MuscleRecoveryEngine.analyzeRecoveryAndVolume(completedSessions)
     }
@@ -281,6 +301,26 @@ private fun AnalyticsPane(
                     )
                 }
             }
+        }
+
+        // Activity Heatmap Calendar & Weekly Streaks (16 weeks)
+        item {
+            ActivityHeatmapCard(
+                completedSessions = completedSessions,
+                activeProgram = activeProgram,
+                weightUnit = unit,
+                onOpenSession = { sessionId -> inspectedSessionId = sessionId }
+            )
+        }
+
+        // Period Comparison (28d vs prev 28d / This Month vs Last Month)
+        item {
+            PeriodComparisonCard(
+                completedSessions = completedSessions,
+                trackerDays = trackerDays,
+                exercisesById = exercisesById,
+                weightUnit = unit
+            )
         }
 
         // Muscle Recovery & 7d Volume Heatmap
@@ -518,6 +558,7 @@ private fun SessionHistoryDetailSheet(
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
+    val context = LocalContext.current
     val unitLabel = s.weightUnitShort(weightUnit)
     val fmt = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
     var isEditing by remember(session.session.id) { mutableStateOf(false) }
@@ -593,6 +634,19 @@ private fun SessionHistoryDetailSheet(
                         color = if (isEditing) p.accent else p.ink
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = { vm.shareWorkoutCard(context, session.session.id) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, p.accent.copy(alpha = 0.55f))
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(s.analytics.shareWorkoutCardBtn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.accent)
             }
 
             if (isEditing) {
@@ -866,12 +920,25 @@ private fun TrackerPane(
     vm: AppViewModel,
     completedSessions: List<WorkoutSessionWithDetails>,
     trackerDays: List<DailyTrackerEntity>,
+    mealPresets: List<MealPresetEntity>,
     prefs: UserPreferences
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
     val todayEpoch = remember { LocalDate.now().toEpochDay() }
     var selectedEpoch by remember { mutableLongStateOf(todayEpoch) }
+    var showAddMealPresetDialog by remember { mutableStateOf(false) }
+
+    val adaptiveReport = remember(trackerDays, prefs.trainTargetKcal, prefs.restTargetKcal, prefs.trainBaseTdee, prefs.restBaseTdee, todayEpoch) {
+        AdaptiveTdeeEngine.evaluate(
+            trackerDays = trackerDays,
+            currentTrainTargetKcal = prefs.trainTargetKcal,
+            currentRestTargetKcal = prefs.restTargetKcal,
+            currentTrainBaseTdee = prefs.trainBaseTdee,
+            currentRestBaseTdee = prefs.restBaseTdee,
+            todayEpochDay = todayEpoch
+        )
+    }
 
     val trainingEpochDays = remember(completedSessions) {
         completedSessions.map {
@@ -1092,7 +1159,309 @@ private fun TrackerPane(
                 }
             }
         }
+
+        // Quick 1-Tap Meal Presets Card
+        item {
+            ForgeCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = s.analytics.mealPresetsTitle,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.ink
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(p.accentSoft)
+                            .border(0.8.dp, p.accent.copy(alpha = 0.5f), RoundedCornerShape(9.dp))
+                            .clickable { showAddMealPresetDialog = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = s.analytics.addMealPresetBtn,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.accent
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                if (mealPresets.isEmpty()) {
+                    val starters = remember(s.language) { starterMealTemplates(s.language) }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(starters) { tmpl ->
+                            val kcal = BodyMetricsEngine.calcKcal(tmpl.p, tmpl.f, tmpl.c)
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(p.surfaceElevated)
+                                    .border(0.8.dp, p.lineStrong, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        vm.saveMealPreset(tmpl.name, tmpl.p, tmpl.f, tmpl.c)
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 8.dp)
+                            ) {
+                                Text("+ ${tmpl.name}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                                Text(
+                                    text = "$kcal ${s.common.kcal} · ${tmpl.p}/${tmpl.f}/${tmpl.c}",
+                                    fontSize = 10.sp,
+                                    color = p.ink3,
+                                    style = ForgeTheme.tabular
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(mealPresets, key = { it.id }) { preset ->
+                            val kcal = BodyMetricsEngine.calcKcal(preset.proteinG, preset.fatG, preset.carbsG)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(p.surfaceElevated)
+                                    .border(0.8.dp, p.lineStrong, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        vm.applyMealPresetToDay(selectedEpoch, current, preset)
+                                    }
+                                    .padding(start = 11.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Column {
+                                    Text(
+                                        text = preset.name,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = p.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "+$kcal ${s.common.kcal} · ${preset.proteinG}/${preset.fatG}/${preset.carbsG}",
+                                        fontSize = 10.sp,
+                                        color = p.accent,
+                                        style = ForgeTheme.tabular
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { vm.deleteMealPreset(preset.id) },
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = s.common.removeContentDesc,
+                                        tint = p.ink3,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Adaptive TDEE Recommendation Card
+        item {
+            val unit = prefs.weightUnit
+            val unitLabel = s.weightUnitShort(unit)
+            ForgeCard(borderColor = if (adaptiveReport.hasEnoughData && adaptiveReport.suggestedDeltaKcal != 0) p.accent.copy(alpha = 0.5f) else null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = p.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = s.analytics.adaptiveTdeeTitle,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.ink
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                if (!adaptiveReport.hasEnoughData) {
+                    val progressDays = minOf(adaptiveReport.loggedIntakeDays, adaptiveReport.weighInsCount)
+                    Text(
+                        text = s.analytics.adaptiveTdeeNotEnoughData(progressDays, adaptiveReport.minRequiredDays),
+                        fontSize = 12.sp,
+                        color = p.ink2
+                    )
+                } else {
+                    val dispDelta = WeightUnitConverter.toDisplay(adaptiveReport.weightChangeKg, unit)
+                    val dwStr = String.format(
+                        Locale.US,
+                        "%s%.1f %s",
+                        if (dispDelta > 0.05f) "+" else "",
+                        dispDelta,
+                        unitLabel
+                    )
+                    Text(
+                        text = s.analytics.adaptiveTdeeRealLine(
+                            adaptiveReport.estimatedRealTdee,
+                            adaptiveReport.avgIntakeKcal,
+                            dwStr
+                        ),
+                        fontSize = 12.sp,
+                        color = p.ink2,
+                        style = ForgeTheme.tabular
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (adaptiveReport.suggestedDeltaKcal == 0) {
+                        Text(
+                            text = s.analytics.adaptiveTdeeOnTrack,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.accent
+                        )
+                    } else {
+                        val deltaSigned = "${if (adaptiveReport.suggestedDeltaKcal > 0) "+" else ""}${adaptiveReport.suggestedDeltaKcal}"
+                        Button(
+                            onClick = { vm.applyAdaptiveTdee(adaptiveReport) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
+                        ) {
+                            Text(
+                                text = s.analytics.adaptiveTdeeApplyBtn(deltaSigned),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
+
+    if (showAddMealPresetDialog) {
+        AddMealPresetDialog(
+            onSave = { name, pr, fa, ca ->
+                vm.saveMealPreset(name, pr, fa, ca)
+                showAddMealPresetDialog = false
+            },
+            onDismiss = { showAddMealPresetDialog = false }
+        )
+    }
+}
+
+private data class StarterMealTemplate(val name: String, val p: Int, val f: Int, val c: Int)
+
+private fun starterMealTemplates(lang: AppLanguage): List<StarterMealTemplate> = when (lang) {
+    AppLanguage.RU -> listOf(
+        StarterMealTemplate("Протеин + банан", 30, 3, 30),
+        StarterMealTemplate("Курица + рис", 42, 8, 60),
+        StarterMealTemplate("Овсянка + 3 яйца", 28, 18, 45)
+    )
+    AppLanguage.EN -> listOf(
+        StarterMealTemplate("Whey + Banana", 30, 3, 30),
+        StarterMealTemplate("Chicken & Rice", 42, 8, 60),
+        StarterMealTemplate("Oats + 3 Eggs", 28, 18, 45)
+    )
+}
+
+@Composable
+private fun AddMealPresetDialog(
+    onSave: (name: String, p: Int, f: Int, c: Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p = ForgeTheme.palette
+    val s = ForgeTheme.strings
+    val starters = remember(s.language) { starterMealTemplates(s.language) }
+    var name by remember { mutableStateOf("") }
+    var pTxt by remember { mutableStateOf("") }
+    var fTxt by remember { mutableStateOf("") }
+    var cTxt by remember { mutableStateOf("") }
+
+    val pv = pTxt.toIntOrNull() ?: 0
+    val fv = fTxt.toIntOrNull() ?: 0
+    val cv = cTxt.toIntOrNull() ?: 0
+    val kcal = BodyMetricsEngine.calcKcal(pv, fv, cv)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.surface,
+        title = { Text(s.analytics.mealPresetDialogTitle, color = p.ink, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(s.analytics.mealPresetNameLabel) },
+                    placeholder = { Text(s.analytics.mealPresetNameHint, fontSize = 12.sp, color = p.ink3) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LabeledInput(s.progress.proteinGLabel, pTxt, "30", Modifier.weight(1f)) { pTxt = it }
+                    LabeledInput(s.progress.fatGLabel, fTxt, "10", Modifier.weight(1f)) { fTxt = it }
+                    LabeledInput(s.progress.carbsGLabel, cTxt, "45", Modifier.weight(1f)) { cTxt = it }
+                }
+                if (kcal > 0) {
+                    Text(
+                        text = "= $kcal ${s.common.kcal}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = p.accent,
+                        style = ForgeTheme.tabular
+                    )
+                }
+                Text(s.analytics.mealPresetQuickTemplatesLabel, fontSize = 11.sp, color = p.ink3)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    starters.forEach { tmpl ->
+                        val tKcal = BodyMetricsEngine.calcKcal(tmpl.p, tmpl.f, tmpl.c)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(p.surfaceElevated)
+                                .clickable {
+                                    name = tmpl.name
+                                    pTxt = tmpl.p.toString()
+                                    fTxt = tmpl.f.toString()
+                                    cTxt = tmpl.c.toString()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(tmpl.name, fontSize = 12.sp, color = p.ink)
+                            Text(
+                                "$tKcal ${s.common.kcal}",
+                                fontSize = 11.sp,
+                                color = p.ink3,
+                                style = ForgeTheme.tabular
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (name.isNotBlank() && (pv > 0 || fv > 0 || cv > 0)) {
+                        onSave(name, pv, fv, cv)
+                    }
+                },
+                enabled = name.isNotBlank() && (pv > 0 || fv > 0 || cv > 0),
+                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
+            ) { Text(s.common.save) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(s.common.cancel, color = p.ink2) }
+        }
+    )
 }
 
 @Composable
@@ -1137,6 +1506,7 @@ private fun MeasurementsPane(
     vm: AppViewModel,
     measurements: List<BodyMeasurementEntity>,
     trackerDays: List<DailyTrackerEntity>,
+    progressPhotos: List<ProgressPhotoEntity>,
     prefs: UserPreferences
 ) {
     val p = ForgeTheme.palette
@@ -1189,6 +1559,19 @@ private fun MeasurementsPane(
                     }
                 }
             }
+        }
+
+        item {
+            ProgressPhotoSection(
+                photos = progressPhotos,
+                weightUnit = prefs.weightUnit,
+                latestWeightKg = latestW.takeIf { it > 0f },
+                latestBodyFatPct = navy?.bodyFatPct,
+                onAddPhoto = { uri, pose, ep, w, bf ->
+                    vm.importProgressPhoto(uri, pose, ep, w, bf)
+                },
+                onDeletePhoto = { vm.deleteProgressPhoto(it) }
+            )
         }
 
         item {

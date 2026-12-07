@@ -53,7 +53,8 @@ data class AppStrings(
     val export: ExportStrings,
     val toast: ToastStrings,
     val updates: UpdateStrings,
-    val coaching: CoachingStrings
+    val coaching: CoachingStrings,
+    val analytics: AnalyticsStrings
 ) {
     fun exerciseName(ex: ExerciseEntity): String =
         ExerciseCatalogI18n.exerciseName(ex, language)
@@ -691,4 +692,54 @@ data class CoachingStrings(
     val timerDurationSecLabel: String,
     val timerAddRoundBtn: String,
     val exerciseTimerContentDesc: String
+)
+
+data class AnalyticsStrings(
+    val activityHeatmapTitle: String,
+    val streakCurrentLabel: (weeks: Int) -> String,
+    val streakBestLabel: (weeks: Int) -> String,
+    val streakThisWeekLabel: (done: Int, target: Int) -> String,
+    val heatmapRestDay: String,
+    val heatmapSelectedDayLine: (date: String, count: Int, tonnage: String) -> String,
+    val heatmapOpenSessionBtn: String,
+    val periodCompareTitle: String,
+    val periodWindow28d: String,
+    val periodWindowMonth: String,
+    val periodWorkoutsLabel: String,
+    val periodTonnageLabel: String,
+    val periodSetsLabel: String,
+    val periodAvgWeightLabel: String,
+    val periodTopGainsHeader: String,
+    val shareWorkoutCardBtn: String,
+    val shareMusclesWorked: String,
+    val shareTopLifts: String,
+    val shareCardError: String,
+    val photosSectionTitle: String,
+    val photosPrivateHint: String,
+    val addPhotoBtn: String,
+    val poseFront: String,
+    val poseSide: String,
+    val poseBack: String,
+    val photosEmptyHint: String,
+    val photosNeedTwoHint: String,
+    val compareSliderMode: String,
+    val compareSideBySideMode: String,
+    val compareBeforeLabel: String,
+    val compareAfterLabel: String,
+    val photoSavedToast: String,
+    val photoDeletedToast: String,
+    val adaptiveTdeeTitle: String,
+    val adaptiveTdeeNotEnoughData: (loggedDays: Int, requiredDays: Int) -> String,
+    val adaptiveTdeeRealLine: (realTdee: Int, avgIntake: Int, deltaWeight: String) -> String,
+    val adaptiveTdeeOnTrack: String,
+    val adaptiveTdeeApplyBtn: (deltaSigned: String) -> String,
+    val adaptiveTdeeAppliedToast: (trainKcal: Int, restKcal: Int) -> String,
+    val mealPresetsTitle: String,
+    val addMealPresetBtn: String,
+    val mealPresetDialogTitle: String,
+    val mealPresetNameLabel: String,
+    val mealPresetNameHint: String,
+    val mealPresetQuickTemplatesLabel: String,
+    val mealPresetAddedToast: (name: String, kcal: Int) -> String,
+    val mealPresetSavedToast: String
 )

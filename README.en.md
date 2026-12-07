@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/Kotlin-2.3.21-090A0D?style=for-the-badge&logo=kotlin&logoColor=FF5A1F" alt="Kotlin 2.3.21" />
   <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-090A0D?style=for-the-badge&logo=jetpackcompose&logoColor=FF5A1F" alt="Jetpack Compose" />
   <img src="https://img.shields.io/badge/Offline--First-100%25%20Local%20Data-FF5A1F?style=for-the-badge" alt="Offline-First" />
-  <img src="https://img.shields.io/badge/Version-v0.4%20BETA-1B1E26?style=for-the-badge" alt="Version v0.4 BETA" />
+  <img src="https://img.shields.io/badge/Version-v0.5%20BETA-1B1E26?style=for-the-badge" alt="Version v0.5 BETA" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1B1E26?style=for-the-badge" alt="GPL-3.0 License" /></a>
 </p>
 

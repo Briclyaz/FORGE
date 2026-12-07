@@ -227,6 +227,29 @@ data class BodyMeasurementEntity(
     val hipCm: Float? = null
 )
 
+@Serializable
+@Entity(tableName = "progress_photos")
+data class ProgressPhotoEntity(
+    @PrimaryKey val id: String,
+    val epochDay: Long,
+    val poseTag: String = "FRONT", // FRONT, SIDE, BACK
+    val relativePath: String,
+    val note: String = "",
+    val linkedWeightKg: Float? = null,
+    val linkedBodyFatPct: Float? = null
+)
+
+@Serializable
+@Entity(tableName = "meal_presets")
+data class MealPresetEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val proteinG: Int,
+    val fatG: Int,
+    val carbsG: Int,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 // Relation POJOs for rich UI rendering
 
 data class TemplateExerciseWithInfo(

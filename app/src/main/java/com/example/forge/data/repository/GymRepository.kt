@@ -8,15 +8,18 @@ import com.example.forge.data.local.entity.BodyMeasurementEntity
 import com.example.forge.data.local.entity.DailyTrackerEntity
 import com.example.forge.data.local.entity.ExerciseEntity
 import com.example.forge.data.local.entity.GymProfileEntity
+import com.example.forge.data.local.entity.MealPresetEntity
 import com.example.forge.data.local.entity.ProgramDayEntity
 import com.example.forge.data.local.entity.ProgramEntity
 import com.example.forge.data.local.entity.ProgramWithDays
+import com.example.forge.data.local.entity.ProgressPhotoEntity
 import com.example.forge.data.local.entity.SessionExerciseEntity
 import com.example.forge.data.local.entity.SessionExerciseWithDetails
 import com.example.forge.data.local.entity.SetLogEntity
 import com.example.forge.data.local.entity.TemplateExerciseEntity
 import com.example.forge.data.local.entity.WorkoutSessionEntity
 import com.example.forge.data.local.entity.WorkoutSessionWithDetails
+import com.example.forge.data.media.ProgressPhotoStore
 import com.example.forge.data.preferences.UserPreferencesRepository
 import com.example.forge.domain.export.ExportEngine
 import com.example.forge.domain.export.FullBackupPayload
@@ -62,6 +65,8 @@ class GymRepository(
     val completedSessions: Flow<List<WorkoutSessionWithDetails>> = workoutDao.observeCompletedSessions()
     val trackerDays: Flow<List<DailyTrackerEntity>> = trackerDao.observeAllDays()
     val bodyMeasurements: Flow<List<BodyMeasurementEntity>> = trackerDao.observeAllMeasurements()
+    val progressPhotos: Flow<List<ProgressPhotoEntity>> = trackerDao.observeAllPhotos()
+    val mealPresets: Flow<List<MealPresetEntity>> = trackerDao.observeAllMealPresets()
 
     suspend fun ensureSeeded() = seedMutex.withLock {
         if (gymDao.getAll().isEmpty()) {
@@ -728,6 +733,31 @@ class GymRepository(
     suspend fun saveBodyMeasurement(item: BodyMeasurementEntity) = trackerDao.upsertMeasurement(item)
     suspend fun deleteBodyMeasurement(id: String) = trackerDao.deleteMeasurement(id)
 
+    suspend fun saveProgressPhoto(photo: ProgressPhotoEntity) = trackerDao.upsertPhoto(photo)
+
+    suspend fun deleteProgressPhoto(photo: ProgressPhotoEntity) {
+        trackerDao.deletePhoto(photo.id)
+        appContext?.let { ProgressPhotoStore.deleteFile(it, photo.relativePath) }
+    }
+
+    suspend fun saveMealPreset(preset: MealPresetEntity) = trackerDao.upsertMealPreset(preset)
+    suspend fun deleteMealPreset(id: String) = trackerDao.deleteMealPreset(id)
+
+    suspend fun applyMealPresetToDay(
+        epochDay: Long,
+        existing: DailyTrackerEntity?,
+        preset: MealPresetEntity
+    ): DailyTrackerEntity {
+        val current = existing ?: DailyTrackerEntity(epochDay = epochDay)
+        val updated = current.copy(
+            proteinG = (current.proteinG ?: 0) + preset.proteinG,
+            fatG = (current.fatG ?: 0) + preset.fatG,
+            carbsG = (current.carbsG ?: 0) + preset.carbsG
+        )
+        trackerDao.upsertDay(updated)
+        return updated
+    }
+
     // ==================== EXPORT / IMPORT / RESET ====================
 
     suspend fun createBackupJson(): String {
@@ -742,7 +772,8 @@ class GymRepository(
             sessionExercises = workoutDao.getAllSessionExercises(),
             setLogs = workoutDao.getAllSetLogs(),
             dailyTracker = trackerDao.getAllDays(),
-            bodyMeasurements = trackerDao.getAllMeasurements()
+            bodyMeasurements = trackerDao.getAllMeasurements(),
+            mealPresets = trackerDao.getAllMealPresets()
         )
         return ExportEngine.encodeBackupJson(payload)
     }
@@ -761,6 +792,9 @@ class GymRepository(
         workoutDao.upsertSetLogs(payload.setLogs)
         trackerDao.upsertDays(payload.dailyTracker)
         trackerDao.upsertMeasurements(payload.bodyMeasurements)
+        if (payload.mealPresets.isNotEmpty()) {
+            trackerDao.upsertMealPresets(payload.mealPresets)
+        }
     }
 
     suspend fun createXlsxExportBytes(
@@ -781,6 +815,9 @@ class GymRepository(
     }
 
     suspend fun resetAllData() {
+        appContext?.let { ctx ->
+            trackerDao.getAllPhotos().forEach { ProgressPhotoStore.deleteFile(ctx, it.relativePath) }
+        }
         db.clearAllTables()
         ensureSeeded()
     }

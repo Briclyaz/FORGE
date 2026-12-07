@@ -143,6 +143,8 @@ private fun ForgeRoot(vm: AppViewModel) {
     val completedSessions by vm.completedSessions.collectAsState()
     val trackerDays by vm.trackerDays.collectAsState()
     val bodyMeasurements by vm.bodyMeasurements.collectAsState()
+    val progressPhotos by vm.progressPhotos.collectAsState()
+    val mealPresets by vm.mealPresets.collectAsState()
     val previousSetsCache by vm.previousSetsCache.collectAsState()
     val finishSummary by vm.finishSummary.collectAsState()
     val showPlanWizard by vm.showPlanWizard.collectAsState()
@@ -324,10 +326,13 @@ private fun ForgeRoot(vm: AppViewModel) {
                                 )
                                 2 -> ProgressScreen(
                                     vm = vm,
+                                    activeProgram = activeProgram,
                                     completedSessions = completedSessions,
                                     exercises = exercises,
                                     trackerDays = trackerDays,
                                     measurements = bodyMeasurements,
+                                    progressPhotos = progressPhotos,
+                                    mealPresets = mealPresets,
                                     prefs = prefs,
                                     onOpenWorkoutTab = { currentTab = 0 }
                                 )

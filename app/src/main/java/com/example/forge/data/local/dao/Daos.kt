@@ -10,9 +10,11 @@ import com.example.forge.data.local.entity.BodyMeasurementEntity
 import com.example.forge.data.local.entity.DailyTrackerEntity
 import com.example.forge.data.local.entity.ExerciseEntity
 import com.example.forge.data.local.entity.GymProfileEntity
+import com.example.forge.data.local.entity.MealPresetEntity
 import com.example.forge.data.local.entity.ProgramDayEntity
 import com.example.forge.data.local.entity.ProgramEntity
 import com.example.forge.data.local.entity.ProgramWithDays
+import com.example.forge.data.local.entity.ProgressPhotoEntity
 import com.example.forge.data.local.entity.SessionExerciseEntity
 import com.example.forge.data.local.entity.SetLogEntity
 import com.example.forge.data.local.entity.TemplateExerciseEntity
@@ -258,4 +260,31 @@ interface TrackerDao {
 
     @Query("DELETE FROM body_measurements WHERE id = :id")
     suspend fun deleteMeasurement(id: String)
+
+    @Query("SELECT * FROM progress_photos ORDER BY epochDay DESC, id DESC")
+    fun observeAllPhotos(): Flow<List<ProgressPhotoEntity>>
+
+    @Query("SELECT * FROM progress_photos ORDER BY epochDay ASC")
+    suspend fun getAllPhotos(): List<ProgressPhotoEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPhoto(photo: ProgressPhotoEntity)
+
+    @Query("DELETE FROM progress_photos WHERE id = :id")
+    suspend fun deletePhoto(id: String)
+
+    @Query("SELECT * FROM meal_presets ORDER BY createdAt ASC")
+    fun observeAllMealPresets(): Flow<List<MealPresetEntity>>
+
+    @Query("SELECT * FROM meal_presets ORDER BY createdAt ASC")
+    suspend fun getAllMealPresets(): List<MealPresetEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMealPreset(preset: MealPresetEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMealPresets(presets: List<MealPresetEntity>)
+
+    @Query("DELETE FROM meal_presets WHERE id = :id")
+    suspend fun deleteMealPreset(id: String)
 }

@@ -4,6 +4,7 @@ import com.example.forge.data.local.entity.BodyMeasurementEntity
 import com.example.forge.data.local.entity.DailyTrackerEntity
 import com.example.forge.data.local.entity.ExerciseEntity
 import com.example.forge.data.local.entity.GymProfileEntity
+import com.example.forge.data.local.entity.MealPresetEntity
 import com.example.forge.data.local.entity.ProgramDayEntity
 import com.example.forge.data.local.entity.ProgramEntity
 import com.example.forge.data.local.entity.SessionExerciseEntity
@@ -41,7 +42,8 @@ data class FullBackupPayload(
     val sessionExercises: List<SessionExerciseEntity>,
     val setLogs: List<SetLogEntity>,
     val dailyTracker: List<DailyTrackerEntity>,
-    val bodyMeasurements: List<BodyMeasurementEntity>
+    val bodyMeasurements: List<BodyMeasurementEntity>,
+    val mealPresets: List<MealPresetEntity> = emptyList()
 )
 
 object ExportEngine {

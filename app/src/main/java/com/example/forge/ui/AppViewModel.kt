@@ -2,6 +2,7 @@ package com.example.forge.ui
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.forge.BuildConfig
@@ -10,14 +11,17 @@ import com.example.forge.data.local.entity.BodyMeasurementEntity
 import com.example.forge.data.local.entity.DailyTrackerEntity
 import com.example.forge.data.local.entity.ExerciseEntity
 import com.example.forge.data.local.entity.GymProfileEntity
+import com.example.forge.data.local.entity.MealPresetEntity
 import com.example.forge.data.local.entity.ProgramDayWithExercises
 import com.example.forge.data.local.entity.ProgramEntity
 import com.example.forge.data.local.entity.ProgramWithDays
+import com.example.forge.data.local.entity.ProgressPhotoEntity
 import com.example.forge.data.local.entity.SessionExerciseEntity
 import com.example.forge.data.local.entity.SessionExerciseWithDetails
 import com.example.forge.data.local.entity.SetLogEntity
 import com.example.forge.data.local.entity.TemplateExerciseEntity
 import com.example.forge.data.local.entity.WorkoutSessionWithDetails
+import com.example.forge.data.media.ProgressPhotoStore
 import com.example.forge.data.preferences.UserPreferences
 import com.example.forge.data.update.GitHubUpdateManager
 import com.example.forge.data.update.UpdateCheckResult
@@ -25,6 +29,8 @@ import com.example.forge.data.update.UpdateReleaseInfo
 import com.example.forge.domain.i18n.AppLanguage
 import com.example.forge.domain.i18n.AppStrings
 import com.example.forge.domain.i18n.StringsRegistry
+import com.example.forge.domain.math.AdaptiveTdeeReport
+import com.example.forge.domain.math.BodyMetricsEngine
 import com.example.forge.domain.math.EstimatedBenchmarks
 import com.example.forge.domain.math.GeneratedDayDraft
 import com.example.forge.domain.math.GeneratedPlanResult
@@ -43,11 +49,13 @@ import com.example.forge.domain.model.ThemeMode
 import com.example.forge.domain.model.UpdateChannel
 import com.example.forge.domain.model.WeightMode
 import com.example.forge.domain.model.WeightUnit
+import com.example.forge.domain.share.WorkoutCardRenderer
 import com.example.forge.service.ExerciseTimerController
 import com.example.forge.service.ExerciseTimerState
 import com.example.forge.service.RestTimerController
 import com.example.forge.service.RestTimerState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,12 +67,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 
 data class WorkoutFinishSummary(
+    val sessionId: String,
     val title: String,
     val durationMinutes: Int,
     val completedSets: Int,
@@ -126,8 +136,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val bodyMeasurements: StateFlow<List<BodyMeasurementEntity>> = repo.bodyMeasurements
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val progressPhotos: StateFlow<List<ProgressPhotoEntity>> = repo.progressPhotos
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val mealPresets: StateFlow<List<MealPresetEntity>> = repo.mealPresets
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val restTimer: StateFlow<RestTimerState> = RestTimerController.state
     val exerciseTimer: StateFlow<ExerciseTimerState> = ExerciseTimerController.state
+
+    private var lastFinishedSession: WorkoutSessionWithDetails? = null
 
     private val _previousSetsCache = MutableStateFlow<Map<String, List<SetLogEntity>>>(emptyMap())
     val previousSetsCache: StateFlow<Map<String, List<SetLogEntity>>> = _previousSetsCache.asStateFlow()
@@ -415,7 +433,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             repo.completeSession(sess.session.id)
+            lastFinishedSession = sess.copy(
+                session = sess.session.copy(isCompleted = true, finishedAt = now)
+            )
             _finishSummary.value = WorkoutFinishSummary(
+                sessionId = sess.session.id,
                 title = sess.session.title,
                 durationMinutes = durationMin,
                 completedSets = completedSets,
@@ -423,6 +445,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 newPrCount = _sessionPrCount.value
             )
             _sessionPrCount.value = 0
+        }
+    }
+
+    fun shareWorkoutCard(context: Context, sessionId: String, newPrCount: Int = 0) {
+        val session = completedSessions.value.find { it.session.id == sessionId }
+            ?: lastFinishedSession?.takeIf { it.session.id == sessionId }
+            ?: return
+        viewModelScope.launch {
+            val strings = s()
+            val prefsNow = preferences.value
+            val ok = withContext(Dispatchers.IO) {
+                WorkoutCardRenderer.renderAndShare(
+                    context = context,
+                    session = session,
+                    strings = strings,
+                    accent = prefsNow.accentOption,
+                    weightUnit = prefsNow.weightUnit,
+                    newPrCount = newPrCount
+                )
+            }
+            if (!ok) {
+                emitToast(strings.analytics.shareCardError)
+            }
         }
     }
 
@@ -681,6 +726,86 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteMeasurement(id: String) {
         viewModelScope.launch { repo.deleteBodyMeasurement(id) }
+    }
+
+    fun importProgressPhoto(
+        sourceUri: Uri,
+        poseTag: String,
+        epochDay: Long,
+        linkedWeightKg: Float?,
+        linkedBodyFatPct: Float?,
+        note: String = ""
+    ) {
+        viewModelScope.launch {
+            val photoId = UUID.randomUUID().toString()
+            val relPath = ProgressPhotoStore.importFromUri(app, sourceUri, photoId)
+            if (relPath != null) {
+                repo.saveProgressPhoto(
+                    ProgressPhotoEntity(
+                        id = photoId,
+                        epochDay = epochDay,
+                        poseTag = poseTag,
+                        relativePath = relPath,
+                        note = note.trim(),
+                        linkedWeightKg = linkedWeightKg,
+                        linkedBodyFatPct = linkedBodyFatPct
+                    )
+                )
+                emitToast(s().analytics.photoSavedToast)
+            }
+        }
+    }
+
+    fun deleteProgressPhoto(photo: ProgressPhotoEntity) {
+        viewModelScope.launch {
+            repo.deleteProgressPhoto(photo)
+            emitToast(s().analytics.photoDeletedToast)
+        }
+    }
+
+    fun saveMealPreset(name: String, proteinG: Int, fatG: Int, carbsG: Int) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return
+        viewModelScope.launch {
+            repo.saveMealPreset(
+                MealPresetEntity(
+                    id = UUID.randomUUID().toString(),
+                    name = cleanName,
+                    proteinG = proteinG.coerceAtLeast(0),
+                    fatG = fatG.coerceAtLeast(0),
+                    carbsG = carbsG.coerceAtLeast(0)
+                )
+            )
+            emitToast(s().analytics.mealPresetSavedToast)
+        }
+    }
+
+    fun deleteMealPreset(id: String) {
+        viewModelScope.launch { repo.deleteMealPreset(id) }
+    }
+
+    fun applyMealPresetToDay(epochDay: Long, existing: DailyTrackerEntity?, preset: MealPresetEntity) {
+        viewModelScope.launch {
+            repo.applyMealPresetToDay(epochDay, existing, preset)
+            val kcal = BodyMetricsEngine.calcKcal(preset.proteinG, preset.fatG, preset.carbsG)
+            emitToast(s().analytics.mealPresetAddedToast(preset.name, kcal))
+        }
+    }
+
+    fun applyAdaptiveTdee(report: AdaptiveTdeeReport) {
+        if (!report.hasEnoughData || report.suggestedDeltaKcal == 0) return
+        viewModelScope.launch {
+            val delta = report.suggestedDeltaKcal
+            repo.prefs.update {
+                it.copy(
+                    trainTargetKcal = report.recommendedTrainKcal,
+                    restTargetKcal = report.recommendedRestKcal,
+                    trainBaseTdee = (it.trainBaseTdee + delta).coerceIn(1200, 5500),
+                    restBaseTdee = (it.restBaseTdee + delta).coerceIn(1200, 5500)
+                )
+            }
+            emitToast(s().analytics.adaptiveTdeeAppliedToast(report.recommendedTrainKcal, report.recommendedRestKcal))
+        }
     }
 
     // ==================== SETTINGS & ONBOARDING ====================

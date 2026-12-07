@@ -16,8 +16,10 @@ import com.example.forge.data.local.entity.BodyMeasurementEntity
 import com.example.forge.data.local.entity.DailyTrackerEntity
 import com.example.forge.data.local.entity.ExerciseEntity
 import com.example.forge.data.local.entity.GymProfileEntity
+import com.example.forge.data.local.entity.MealPresetEntity
 import com.example.forge.data.local.entity.ProgramDayEntity
 import com.example.forge.data.local.entity.ProgramEntity
+import com.example.forge.data.local.entity.ProgressPhotoEntity
 import com.example.forge.data.local.entity.SessionExerciseEntity
 import com.example.forge.data.local.entity.SetLogEntity
 import com.example.forge.data.local.entity.TemplateExerciseEntity
@@ -34,9 +36,11 @@ import com.example.forge.data.local.entity.WorkoutSessionEntity
         SessionExerciseEntity::class,
         SetLogEntity::class,
         DailyTrackerEntity::class,
-        BodyMeasurementEntity::class
+        BodyMeasurementEntity::class,
+        ProgressPhotoEntity::class,
+        MealPresetEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -72,6 +76,38 @@ abstract class ForgeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `progress_photos` (
+                        `id` TEXT NOT NULL,
+                        `epochDay` INTEGER NOT NULL,
+                        `poseTag` TEXT NOT NULL,
+                        `relativePath` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `linkedWeightKg` REAL,
+                        `linkedBodyFatPct` REAL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `meal_presets` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `proteinG` INTEGER NOT NULL,
+                        `fatG` INTEGER NOT NULL,
+                        `carbsG` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): ForgeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -79,7 +115,7 @@ abstract class ForgeDatabase : RoomDatabase() {
                     ForgeDatabase::class.java,
                     "forge.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build().also { INSTANCE = it }
             }
         }
