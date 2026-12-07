@@ -21,28 +21,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
+import java.net.URLEncoder
 import kotlin.coroutines.coroutineContext
-
-@Serializable
-data class UpdateManifestDto(
-    val schemaVersion: Int = 1,
-    val updatedAt: String = "",
-    val stable: UpdateManifestEntryDto? = null,
-    val beta: UpdateManifestEntryDto? = null
-)
-
-@Serializable
-data class UpdateManifestEntryDto(
-    val tagName: String,
-    val releaseName: String = "",
-    val changelog: String = "",
-    val isPreRelease: Boolean = false,
-    val publishedAt: String = "",
-    val htmlUrl: String = "",
-    val apkName: String,
-    val apkUrl: String,
-    val apkSizeBytes: Long = 0L
-)
 
 @Serializable
 data class GitHubReleaseDto(
@@ -83,57 +64,58 @@ sealed interface UpdateCheckResult {
     data class Error(val message: String, val isRateLimit: Boolean = false) : UpdateCheckResult
 }
 
+internal data class AtomReleaseEntry(
+    val tagName: String,
+    val title: String,
+    val htmlUrl: String,
+    val updatedAt: String,
+    val changelogText: String
+)
+
 object GitHubUpdateManager {
     private const val REPO_OWNER = "Briclyaz"
     private const val REPO_NAME = "FORGE"
-    private const val MANIFEST_RAW_ENDPOINT =
-        "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/releases-meta/update.json"
-    private const val MANIFEST_JSDELIVR_ENDPOINT =
-        "https://cdn.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@releases-meta/update.json"
-    private const val RELEASES_ENDPOINT =
-        "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=15"
+    private const val GITHUB_BASE = "https://github.com"
+    private const val RELEASES_ATOM_ENDPOINT = "$GITHUB_BASE/$REPO_OWNER/$REPO_NAME/releases.atom"
+    private const val RELEASES_API_ENDPOINT = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=15"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 15_000
     private const val MAX_REDIRECTS = 5
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    private val ENTRY_REGEX = Regex("<entry>(.*?)</entry>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val TITLE_REGEX = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val UPDATED_REGEX = Regex("<updated[^>]*>(.*?)</updated>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val LINK_HREF_REGEX = Regex("""<link[^>]*href="([^"]+/releases/tag/[^"]+)"[^>]*>""", RegexOption.IGNORE_CASE)
+    private val CONTENT_REGEX = Regex("<content[^>]*>(.*?)</content>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val APK_HREF_REGEX = Regex("""href="(/$REPO_OWNER/$REPO_NAME/releases/download/[^"'\s]+\.apk)"""", RegexOption.IGNORE_CASE)
+
     /**
-     * Checks for updates using zero-rate-limit CDN manifests first (immune to mobile CGNAT/VPN
-     * GitHub API rate limits), falling back to GitHub REST API only if CDN endpoints fail.
+     * Primary path uses github.com/releases.atom + github.com/releases/expanded_assets/<tag>:
+     * - Zero GitHub REST API 60 req/hr rate limit (works on shared mobile carrier CGNAT & VPN)
+     * - Stays directly on github.com without third-party CDNs or raw.githubusercontent.com
+     * Falls back to GitHub REST API only if the Atom feed cannot be fetched or parsed.
      */
     suspend fun checkForUpdate(
         channel: UpdateChannel,
         currentVersionName: String = BuildConfig.VERSION_NAME
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
-        val cacheBuster = System.currentTimeMillis() / 60_000L
-        val manifestUrls = listOf(
-            "$MANIFEST_RAW_ENDPOINT?t=$cacheBuster",
-            "$MANIFEST_JSDELIVR_ENDPOINT?t=$cacheBuster"
-        )
-
-        var lastError: Throwable? = null
-        for (url in manifestUrls) {
-            try {
-                val manifest = fetchManifest(url, currentVersionName)
-                if (manifest != null) {
-                    val best = selectFromManifest(manifest, channel, currentVersionName)
-                    return@withContext if (best != null) {
-                        UpdateCheckResult.UpdateAvailable(best)
-                    } else {
-                        UpdateCheckResult.UpToDate
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                lastError = t
+        var atomError: Throwable? = null
+        try {
+            val atomResult = checkViaAtomFeed(channel, currentVersionName)
+            if (atomResult != null) {
+                return@withContext atomResult
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            atomError = t
         }
 
-        // Fallback to GitHub REST API if CDN manifest is unavailable
+        // Secondary fallback: GitHub REST API
         try {
-            val conn = (URL(RELEASES_ENDPOINT).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(RELEASES_API_ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
@@ -168,12 +150,52 @@ object GitHubUpdateManager {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            val err = t.message ?: lastError?.message ?: t::class.java.simpleName
-            UpdateCheckResult.Error(message = err)
+            val msg = t.message ?: atomError?.message ?: t::class.java.simpleName
+            UpdateCheckResult.Error(message = msg)
         }
     }
 
-    private fun fetchManifest(url: String, currentVersionName: String): UpdateManifestDto? {
+    private fun checkViaAtomFeed(
+        channel: UpdateChannel,
+        currentVersionName: String
+    ): UpdateCheckResult? {
+        val atomXml = fetchText(RELEASES_ATOM_ENDPOINT, currentVersionName) ?: return null
+        val entries = parseAtomReleases(atomXml)
+        if (entries.isEmpty()) return null
+
+        val rankedCandidates = rankAtomCandidates(entries, channel, currentVersionName)
+        if (rankedCandidates.isEmpty()) return UpdateCheckResult.UpToDate
+
+        // Inspect top candidates in descending version order until we find one with an .apk asset
+        for ((entry, isPre) in rankedCandidates.take(5)) {
+            val encodedTag = URLEncoder.encode(entry.tagName, "UTF-8").replace("+", "%20")
+            val assetsUrl = "$GITHUB_BASE/$REPO_OWNER/$REPO_NAME/releases/expanded_assets/$encodedTag"
+            val assetsHtml = fetchText(assetsUrl, currentVersionName) ?: continue
+            val apkAssets = parseExpandedAssetsApks(assetsHtml)
+            val chosen = pickApkAsset(apkAssets) ?: continue
+            val sizeBytes = probeContentLength(chosen.browserDownloadUrl, currentVersionName)
+
+            val cleanTag = entry.tagName.trim()
+            val display = if (cleanTag.startsWith("v", ignoreCase = true)) cleanTag else "v$cleanTag"
+            return UpdateCheckResult.UpdateAvailable(
+                UpdateReleaseInfo(
+                    tagName = cleanTag,
+                    displayVersion = display,
+                    releaseName = entry.title.ifBlank { display },
+                    changelog = entry.changelogText,
+                    isPreRelease = isPre,
+                    publishedAt = entry.updatedAt,
+                    htmlUrl = entry.htmlUrl,
+                    apkName = chosen.name,
+                    apkUrl = chosen.browserDownloadUrl,
+                    apkSizeBytes = sizeBytes
+                )
+            )
+        }
+        return UpdateCheckResult.UpToDate
+    }
+
+    private fun fetchText(url: String, currentVersionName: String): String? {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -183,52 +205,126 @@ object GitHubUpdateManager {
             setRequestProperty("User-Agent", "FORGE-Android/$currentVersionName")
         }
         return try {
-            val code = conn.responseCode
-            if (code !in 200..299) return null
-            val bodyText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            json.decodeFromString<UpdateManifestDto>(bodyText)
+            if (conn.responseCode !in 200..299) null
+            else conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()
         }
     }
 
-    internal fun selectFromManifest(
-        manifest: UpdateManifestDto,
+    private fun probeContentLength(initialUrl: String, currentVersionName: String): Long {
+        return runCatching {
+            var currentUrl = initialUrl
+            repeat(MAX_REDIRECTS) {
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    instanceFollowRedirects = false
+                    connectTimeout = 6_000
+                    readTimeout = 6_000
+                    setRequestProperty("User-Agent", "FORGE-Android/$currentVersionName")
+                }
+                val code = conn.responseCode
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    if (loc.isNullOrBlank()) return@runCatching 0L
+                    currentUrl = URL(URL(currentUrl), loc).toString()
+                } else {
+                    val len = conn.contentLengthLong.coerceAtLeast(0L)
+                    conn.disconnect()
+                    return@runCatching len
+                }
+            }
+            0L
+        }.getOrDefault(0L)
+    }
+
+    internal fun parseAtomReleases(atomXml: String): List<AtomReleaseEntry> {
+        return ENTRY_REGEX.findAll(atomXml).mapNotNull { match ->
+            val block = match.groupValues[1]
+            val htmlUrl = LINK_HREF_REGEX.find(block)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
+            val rawTag = htmlUrl.substringAfter("/releases/tag/", "").substringBefore("?").substringBefore("#")
+            if (rawTag.isBlank()) return@mapNotNull null
+            val tagName = runCatching { URLDecoder.decode(rawTag, "UTF-8") }.getOrDefault(rawTag)
+            val title = decodeXmlEntities(TITLE_REGEX.find(block)?.groupValues?.get(1).orEmpty()).trim()
+            val updatedAt = UPDATED_REGEX.find(block)?.groupValues?.get(1).orEmpty().trim()
+            val rawContent = CONTENT_REGEX.find(block)?.groupValues?.get(1).orEmpty()
+            val changelog = htmlToPlainText(decodeXmlEntities(rawContent))
+            AtomReleaseEntry(
+                tagName = tagName,
+                title = title,
+                htmlUrl = htmlUrl,
+                updatedAt = updatedAt,
+                changelogText = changelog
+            )
+        }.toList()
+    }
+
+    internal fun rankAtomCandidates(
+        entries: List<AtomReleaseEntry>,
         channel: UpdateChannel,
         currentVersionName: String
-    ): UpdateReleaseInfo? {
-        val currentVersion = VersionComparator.parseOrNull(currentVersionName) ?: return null
-        val candidates = when (channel) {
-            UpdateChannel.STABLE -> listOfNotNull(manifest.stable)
-            UpdateChannel.BETA -> listOfNotNull(manifest.beta, manifest.stable)
-        }.mapNotNull { entry ->
-            if (entry.apkUrl.isBlank()) return@mapNotNull null
-            val preRelease = entry.isPreRelease || VersionComparator.looksPreRelease(entry.tagName, entry.releaseName)
-            if (channel == UpdateChannel.STABLE && preRelease) return@mapNotNull null
-            val parsed = VersionComparator.parseBest(entry.tagName, entry.releaseName) ?: return@mapNotNull null
-            if (parsed <= currentVersion) return@mapNotNull null
-            Triple(entry, parsed, preRelease)
-        }
-
-        val best = candidates.maxWithOrNull(compareBy<Triple<UpdateManifestEntryDto, ParsedAppVersion, Boolean>> { it.second }.thenBy { it.first.publishedAt })
-            ?: return null
-
-        val entry = best.first
-        val cleanTag = entry.tagName.trim()
-        val display = if (cleanTag.startsWith("v", ignoreCase = true)) cleanTag else "v$cleanTag"
-        return UpdateReleaseInfo(
-            tagName = cleanTag,
-            displayVersion = display,
-            releaseName = entry.releaseName.ifBlank { display },
-            changelog = entry.changelog.trim(),
-            isPreRelease = best.third,
-            publishedAt = entry.publishedAt,
-            htmlUrl = entry.htmlUrl,
-            apkName = entry.apkName,
-            apkUrl = entry.apkUrl,
-            apkSizeBytes = entry.apkSizeBytes
+    ): List<Pair<AtomReleaseEntry, Boolean>> {
+        val currentVersion = VersionComparator.parseOrNull(currentVersionName) ?: return emptyList()
+        data class Candidate(
+            val entry: AtomReleaseEntry,
+            val parsed: ParsedAppVersion,
+            val isPreRelease: Boolean
         )
+        return entries.mapNotNull { entry ->
+            val isPre = VersionComparator.looksPreRelease(entry.tagName, entry.title)
+            if (channel == UpdateChannel.STABLE && isPre) return@mapNotNull null
+            val parsed = VersionComparator.parseBest(entry.tagName, entry.title) ?: return@mapNotNull null
+            if (parsed <= currentVersion) return@mapNotNull null
+            Candidate(entry, parsed, isPre)
+        }.sortedWith(
+            compareByDescending<Candidate> { it.parsed }.thenByDescending { it.entry.updatedAt }
+        ).map { it.entry to it.isPreRelease }
     }
+
+    internal fun parseExpandedAssetsApks(html: String): List<GitHubAssetDto> {
+        return APK_HREF_REGEX.findAll(html)
+            .map { it.groupValues[1] }
+            .distinct()
+            .map { relPath ->
+                val rawName = relPath.substringAfterLast('/')
+                val fileName = runCatching { URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
+                GitHubAssetDto(
+                    name = fileName,
+                    browserDownloadUrl = "$GITHUB_BASE$relPath",
+                    size = 0L
+                )
+            }
+            .toList()
+    }
+
+    internal fun htmlToPlainText(html: String): String {
+        if (html.isBlank()) return ""
+        return html
+            .replace(Regex("<li[^>]*>", RegexOption.IGNORE_CASE), "• ")
+            .replace(Regex("</(h[1-6]|p|li|div|ul|ol)>|<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("<[^>]+>"), "")
+            .let { decodeXmlEntities(it) }
+            .lines()
+            .map { it.trim() }
+            .fold(mutableListOf<String>()) { acc, line ->
+                if (line.isNotEmpty() || (acc.isNotEmpty() && acc.last().isNotEmpty())) {
+                    acc.add(line)
+                }
+                acc
+            }
+            .joinToString("\n")
+            .trim()
+    }
+
+    private fun decodeXmlEntities(raw: String): String = raw
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
 
     internal fun selectLatestUpdate(
         releases: List<GitHubReleaseDto>,
@@ -337,9 +433,9 @@ object GitHubUpdateManager {
                 }
             }
 
-            if (downloaded <= 0L || (release.apkSizeBytes > 0L && downloaded != release.apkSizeBytes)) {
+            if (downloaded <= 0L || (contentLength > 0L && downloaded != contentLength)) {
                 partFile.delete()
-                throw IllegalStateException("Downloaded APK size mismatch ($downloaded / ${release.apkSizeBytes})")
+                throw IllegalStateException("Downloaded APK size mismatch ($downloaded / $contentLength)")
             }
 
             onProgress(1f, downloaded, contentLength.coerceAtLeast(downloaded))

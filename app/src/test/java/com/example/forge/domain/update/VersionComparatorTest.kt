@@ -3,8 +3,6 @@ package com.example.forge.domain.update
 import com.example.forge.data.update.GitHubAssetDto
 import com.example.forge.data.update.GitHubReleaseDto
 import com.example.forge.data.update.GitHubUpdateManager
-import com.example.forge.data.update.UpdateManifestDto
-import com.example.forge.data.update.UpdateManifestEntryDto
 import com.example.forge.domain.model.UpdateChannel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +17,7 @@ class VersionComparatorTest {
     fun parsesAndComparesBetaAndStableVersionsCorrectly() {
         assertTrue(VersionComparator.isUpdateAvailable("0.2 BETA", "v0.2"))
         assertTrue(VersionComparator.isUpdateAvailable("0.2 BETA", "v0.3-beta"))
+        assertTrue(VersionComparator.isUpdateAvailable("0.4 BETA", "v0.4.1-beta"))
         assertTrue(VersionComparator.isUpdateAvailable("0.2", "v0.10.0"))
         assertTrue(VersionComparator.isUpdateAvailable("0.3-beta.1", "v0.3-beta.2"))
         assertTrue(VersionComparator.isUpdateAvailable("0.3-alpha", "0.3-beta"))
@@ -94,39 +93,51 @@ class VersionComparatorTest {
     }
 
     @Test
-    fun selectFromManifestPicksCorrectReleasePerChannelWithoutApiCalls() {
-        val manifest = UpdateManifestDto(
-            stable = UpdateManifestEntryDto(
-                tagName = "v0.4",
-                releaseName = "FORGE v0.4",
-                changelog = "Stable notes",
-                isPreRelease = false,
-                apkName = "FORGE-v0.4.apk",
-                apkUrl = "https://github.com/Briclyaz/FORGE/releases/download/v0.4/FORGE-v0.4.apk",
-                apkSizeBytes = 12_000_000L
-            ),
-            beta = UpdateManifestEntryDto(
-                tagName = "v0.4.1-beta",
-                releaseName = "FORGE v0.4.1-beta",
-                changelog = "Beta notes",
-                isPreRelease = true,
-                apkName = "FORGE-v0.4.1-beta.apk",
-                apkUrl = "https://github.com/Briclyaz/FORGE/releases/download/v0.4.1-beta/FORGE-v0.4.1-beta.apk",
-                apkSizeBytes = 12_100_000L
-            )
+    fun parsesGitHubAtomFeedAndExpandedAssetsWithoutApiRateLimit() {
+        val sampleAtom = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <updated>2026-12-07T08:00:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/Briclyaz/FORGE/releases/tag/v0.4.2-beta"/>
+                <title>FORGE v0.4.2-beta</title>
+                <content type="html">&lt;h2&gt;Что нового&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Обновления без лимитов&lt;/li&gt;&lt;/ul&gt;</content>
+              </entry>
+              <entry>
+                <updated>2026-12-05T08:00:00Z</updated>
+                <link rel="alternate" type="text/html" href="https://github.com/Briclyaz/FORGE/releases/tag/v0.4"/>
+                <title>FORGE v0.4</title>
+                <content type="html">&lt;p&gt;Стабильный релиз&lt;/p&gt;</content>
+              </entry>
+            </feed>
+        """.trimIndent()
+
+        val entries = GitHubUpdateManager.parseAtomReleases(sampleAtom)
+        assertEquals(2, entries.size)
+        assertEquals("v0.4.2-beta", entries[0].tagName)
+        assertTrue(entries[0].changelogText.contains("• Обновления без лимитов"))
+
+        val betaRanked = GitHubUpdateManager.rankAtomCandidates(entries, UpdateChannel.BETA, "0.4.1 BETA")
+        assertEquals(1, betaRanked.size)
+        assertEquals("v0.4.2-beta", betaRanked.first().first.tagName)
+        assertTrue(betaRanked.first().second)
+
+        val stableRanked = GitHubUpdateManager.rankAtomCandidates(entries, UpdateChannel.STABLE, "0.3")
+        assertEquals(1, stableRanked.size)
+        assertEquals("v0.4", stableRanked.first().first.tagName)
+        assertFalse(stableRanked.first().second)
+
+        val assetsHtml = """
+            <a href="/Briclyaz/FORGE/releases/download/v0.4.2-beta/FORGE-v0.4.2-beta.apk" rel="nofollow">
+              <span>FORGE-v0.4.2-beta.apk</span>
+            </a>
+        """.trimIndent()
+        val apks = GitHubUpdateManager.parseExpandedAssetsApks(assetsHtml)
+        assertEquals(1, apks.size)
+        assertEquals("FORGE-v0.4.2-beta.apk", apks.first().name)
+        assertEquals(
+            "https://github.com/Briclyaz/FORGE/releases/download/v0.4.2-beta/FORGE-v0.4.2-beta.apk",
+            apks.first().browserDownloadUrl
         )
-
-        val betaPick = GitHubUpdateManager.selectFromManifest(manifest, UpdateChannel.BETA, "0.4 BETA")
-        assertNotNull(betaPick)
-        assertEquals("v0.4.1-beta", betaPick?.tagName)
-        assertEquals("Beta notes", betaPick?.changelog)
-
-        val stablePick = GitHubUpdateManager.selectFromManifest(manifest, UpdateChannel.STABLE, "0.3")
-        assertNotNull(stablePick)
-        assertEquals("v0.4", stablePick?.tagName)
-        assertFalse(stablePick?.isPreRelease == true)
-
-        val alreadyLatest = GitHubUpdateManager.selectFromManifest(manifest, UpdateChannel.BETA, "0.4.1 BETA")
-        assertNull(alreadyLatest)
     }
 }
