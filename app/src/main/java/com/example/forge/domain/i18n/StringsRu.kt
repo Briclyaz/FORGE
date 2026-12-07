@@ -12,6 +12,7 @@ import com.example.forge.domain.model.SetType
 import com.example.forge.domain.model.SplitType
 import com.example.forge.domain.model.ThemeMode
 import com.example.forge.domain.model.TrainingGoal
+import com.example.forge.domain.model.UpdateChannel
 import com.example.forge.domain.model.WeightMode
 
 val StringsRu = AppStrings(
@@ -162,7 +163,23 @@ val StringsRu = AppStrings(
         finishWorkoutBtn = "Завершить",
         cardioTimeLabel = "Время (мин):",
         searchExerciseHint = "Поиск упражнения...",
-        filterAll = "Все"
+        filterAll = "Все",
+        addWarmupBtn = "+ Разминка",
+        sessionNotesTitle = "Заметка к тренировке",
+        sessionNotesHint = "Самочувствие, энергия, акценты дня...",
+        exerciseNotesDialogTitle = "Заметки к упражнению",
+        personalCueLabel = "Постоянная шпаргалка (всегда видна)",
+        personalCueHint = "Напр.: сиденье 4, хват по меткам, пауза внизу",
+        sessionNoteLabel = "Заметка на сегодняшнюю тренировку",
+        sessionNoteHint = "Напр.: потягивало плечо, запас был хороший",
+        progressionTargetBadge = { weight, reps, reason ->
+            if (weight.isNotEmpty()) "План: $weight кг × $reps · $reason" else reason
+        },
+        smartAlternativesHeader = "ЛУЧШИЕ АНАЛОГИ (НА ТУ ЖЕ МЫШЦУ)",
+        allExercisesHeader = "ВСЕ УПРАЖНЕНИЯ",
+        moveUpContentDesc = "Выше",
+        moveDownContentDesc = "Ниже",
+        notesContentDesc = "Заметки"
     ),
     catalog = CatalogStrings(
         programsTab = { count -> "Программы ($count)" },
@@ -217,7 +234,9 @@ val StringsRu = AppStrings(
         muscleGroupLabel = "Мышечная группа:",
         equipmentLabel = "Оборудование:",
         weightStepLabel = "Шаг веса (кг)",
-        techniqueTipLabel = "Подсказка по технике"
+        techniqueTipLabel = "Подсказка по технике",
+        personalNotesHeader = "МОЯ ШПАРГАЛКА (ВСЕГДА ВИДНА В ЗАЛЕ)",
+        personalNotesHint = "Настройка сиденья, ширина хвата, личные нюансы..."
     ),
     progress = ProgressStrings(
         tabAnalytics = "Аналитика",
@@ -275,7 +294,17 @@ val StringsRu = AppStrings(
         measHip = "Таз/Бёдра",
         noValues = "Нет значений",
         newMeasurementTitle = "Новый замер (см)",
-        measurementLabelHint = "Метка (напр. Утро)"
+        measurementLabelHint = "Метка (напр. Утро)",
+        repeatWorkoutBtn = "Повторить",
+        editHistoryBtn = "Править",
+        doneEditingBtn = "Готово",
+        deleteHistoryBtn = "Удалить",
+        deleteSessionConfirmTitle = "Удалить тренировку?",
+        deleteSessionConfirmBody = "Запись будет удалена из истории, а личные рекорды (1RM) автоматически пересчитаны.",
+        sessionNoteLabel = "Заметка тренировки",
+        sessionNotePlaceholder = "Добавить заметку к тренировке...",
+        exerciseNotePlaceholder = "Заметка к упражнению...",
+        addSetShortBtn = "+ Подход"
     ),
     tools = ToolsStrings(
         platesTab = { bar -> "Блины $bar кг" },
@@ -309,6 +338,7 @@ val StringsRu = AppStrings(
         autoStartTimer = "Автозапуск таймера отдыха",
         vibrateOnRestEnd = "Вибрация при завершении отдыха",
         timerSoundChime = "Звуковой сигнал таймера",
+        keepScreenOnWorkout = "Не гасить экран во время тренировки",
         moduleNutritionTracker = "Модуль: Дневник питания и шагов",
         moduleBodyMeasurements = "Модуль: Замеры тела и % жира",
         athleteProfileTitle = "Профиль атлета",
@@ -330,6 +360,7 @@ val StringsRu = AppStrings(
         resetConfirmBody = "Все тренировки, программы, дневник и замеры будут очищены к стартовым.",
         resetConfirmAction = "Сбросить",
         newGymTitle = "Новый профиль зала",
+        editGymTitle = "Редактировать профиль зала",
         defaultGymName = "Мой зал",
         gymNameLabel = "Название зала",
         barKgLabel = "Гриф (кг)",
@@ -340,7 +371,7 @@ val StringsRu = AppStrings(
     ),
     info = InfoStrings(
         aboutTitle = "О приложении FORGE",
-        versionTag = "v0.2 BETA",
+        versionTag = "v0.3 BETA",
         aboutDescription = "FORGE — это универсальный офлайн-ассистент для тренировок в тренажёрном зале и дома. Приложение создано для того, чтобы сделать силовой и фитнес-прогресс понятным, точным и максимально удобным прямо во время работы с весами.",
         goalsHeader = "ЦЕЛИ И ЗАДАЧИ",
         goalBullets = listOf(
@@ -478,6 +509,46 @@ val StringsRu = AppStrings(
         backupRestored = "Бэкап восстановлен",
         jsonReadError = "Ошибка чтения файла JSON",
         dataResetDone = "Данные сброшены к начальным",
-        languageSwitched = { langName -> "Язык: $langName" }
+        languageSwitched = { langName -> "Язык: $langName" },
+        warmupSetsAdded = { count -> "Добавлено разминочных подходов: $count" },
+        sessionDeleted = "Тренировка удалена из истории",
+        workoutRepeated = "Тренировка запущена повторно",
+        notesSaved = "Заметки сохранены"
+    ),
+    updates = UpdateStrings(
+        sectionTitle = "Обновления (GitHub)",
+        currentVersionLabel = { ver -> "Текущая: v$ver" },
+        autoCheckToggle = "Проверять при первом запуске",
+        channelLabel = "Канал обновлений:",
+        channelName = { ch ->
+            when (ch) {
+                UpdateChannel.STABLE -> "Stable"
+                UpdateChannel.BETA -> "Beta"
+            }
+        },
+        checkNowBtn = "Проверить обновления",
+        checkingLabel = "Проверяем релизы на GitHub...",
+        upToDateLabel = "Установлена актуальная версия",
+        availableBadge = { ver -> "Доступна $ver" },
+        downloadAndInstallBtn = "Скачать и установить",
+        dialogTitle = "Доступно обновление FORGE",
+        dialogSubtitle = { current, latest -> "Установлена v$current → Новая $latest" },
+        prereleaseBadge = "BETA",
+        stableBadge = "STABLE",
+        changelogHeader = "Что нового",
+        noChangelogFallback = "Описание релиза не указано на GitHub.",
+        downloadingProgress = { pct, downloadedMb, totalMb ->
+            val pctStr = pct?.let { "$it% · " } ?: ""
+            if (totalMb.isNotEmpty()) "${pctStr}$downloadedMb / $totalMb" else "${pctStr}$downloadedMb"
+        },
+        permissionNeededHint = "Разрешите приложению установку APK из этого источника в настройках Android, затем нажмите «Установить».",
+        grantPermissionBtn = "Разрешить установку",
+        installApkBtn = "Установить APK",
+        laterBtn = "Позже",
+        skipVersionBtn = "Пропустить версию",
+        cancelDownloadBtn = "Отменить загрузку",
+        openGithubBtn = "Открыть на GitHub",
+        errorPrefix = { msg -> "Ошибка: $msg" },
+        rateLimitError = "Превышен лимит запросов GitHub API. Попробуйте чуть позже."
     )
 )

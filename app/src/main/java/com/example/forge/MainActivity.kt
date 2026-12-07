@@ -1,9 +1,11 @@
 package com.example.forge
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -48,6 +50,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -68,13 +71,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.forge.domain.math.BarbellPlateSolver
 import com.example.forge.service.RestTimerState
 import com.example.forge.ui.AppViewModel
+import com.example.forge.ui.UpdateUiState
 import com.example.forge.ui.components.MotionSpecs
 import com.example.forge.ui.components.RestTimerFloatingPanel
 import com.example.forge.ui.components.SplashOverlay
+import com.example.forge.ui.components.UpdateDialog
 import com.example.forge.ui.components.pressBounce
 import com.example.forge.ui.screens.ProgramsAndCatalogScreen
 import com.example.forge.ui.screens.ProgressScreen
@@ -136,9 +144,34 @@ private fun ForgeRoot(vm: AppViewModel) {
     val previousSetsCache by vm.previousSetsCache.collectAsState()
     val finishSummary by vm.finishSummary.collectAsState()
     val showPlanWizard by vm.showPlanWizard.collectAsState()
+    val updateState by vm.updateState.collectAsState()
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val keepAwake = prefs.keepScreenOnDuringWorkout && activeSession != null
+    DisposableEffect(context, keepAwake) {
+        val window = (context as? Activity)?.window
+        if (keepAwake) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -287,7 +320,8 @@ private fun ForgeRoot(vm: AppViewModel) {
                                     exercises = exercises,
                                     trackerDays = trackerDays,
                                     measurements = bodyMeasurements,
-                                    prefs = prefs
+                                    prefs = prefs,
+                                    onOpenWorkoutTab = { currentTab = 0 }
                                 )
                                 3 -> ToolsScreen(
                                     vm = vm,
@@ -396,6 +430,22 @@ private fun ForgeRoot(vm: AppViewModel) {
                 bgColor = p.bg,
                 onFinished = { showSplash = false }
             )
+
+            val shouldShowUpdateDialog = !showSplash && (
+                (prefs.onboardingCompleted && !showPlanWizard) ||
+                    updateState is UpdateUiState.Downloading ||
+                    updateState is UpdateUiState.ReadyToInstall
+                )
+            if (shouldShowUpdateDialog) {
+                UpdateDialog(
+                    state = updateState,
+                    onStartDownload = { vm.startUpdateDownload(it) },
+                    onCancelDownload = { vm.cancelUpdateDownload() },
+                    onInstallReady = { vm.tryInstallReadyApk() },
+                    onDismissLater = { vm.dismissUpdatePrompt() },
+                    onSkipVersion = { vm.skipUpdateVersion(it) }
+                )
+            }
         }
     }
 }

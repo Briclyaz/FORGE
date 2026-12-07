@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -33,7 +34,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Search
@@ -46,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,7 +86,10 @@ import com.example.forge.data.local.entity.WorkoutSessionWithDetails
 import com.example.forge.data.preferences.UserPreferences
 import com.example.forge.domain.math.AutoregulationAction
 import com.example.forge.domain.math.BarbellPlateSolver
+import com.example.forge.domain.math.ExerciseSimilarityEngine
+import com.example.forge.domain.math.HistoricalSetSample
 import com.example.forge.domain.math.PlateSpec
+import com.example.forge.domain.math.ProgressionEngine
 import com.example.forge.domain.math.RtsRpeEngine
 import com.example.forge.domain.model.EquipmentType
 import com.example.forge.domain.model.IntensityMetric
@@ -532,6 +540,8 @@ private fun ActiveWorkoutView(
     var keypadTarget by remember { mutableStateOf<KeypadTarget?>(null) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var techniqueExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
+    var showSessionNotesDialog by remember { mutableStateOf(false) }
+    var notesTarget by remember { mutableStateOf<SessionExerciseWithDetails?>(null) }
 
     val sortedExercises = remember(session) {
         session.exercises.sortedBy { it.sessionExercise.orderIndex }
@@ -558,6 +568,8 @@ private fun ActiveWorkoutView(
             doneSets = doneSets,
             totalSets = totalSets,
             totalTonnage = totalTonnage,
+            hasNotes = session.session.notes.isNotBlank(),
+            onOpenNotes = { showSessionNotesDialog = true },
             onDiscard = { showDiscardConfirm = true },
             onFinish = { vm.finishActiveWorkout() }
         )
@@ -567,18 +579,25 @@ private fun ActiveWorkoutView(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(sortedExercises, key = { it.sessionExercise.id }) { exItem ->
+            itemsIndexed(sortedExercises, key = { _, it -> it.sessionExercise.id }) { idx, exItem ->
                 val prevSets = previousSetsCache[exItem.exercise.id].orEmpty()
                 val step = vm.resolveStep(exItem.exercise)
                 val barKg = vm.resolveBarbellWeight(exItem.exercise)
                 val plates = vm.parseActivePlates()
+                val eff1rm = vm.getEffective1RM(exItem.exercise)
 
                 ActiveExerciseCard(
                     item = exItem,
                     previousSets = prevSets,
+                    stepKg = step,
                     barbellWeightKg = barKg,
                     availablePlates = plates,
+                    derivedOneRepMax = eff1rm,
                     showRir = showRir,
+                    canMoveUp = idx > 0,
+                    canMoveDown = idx < sortedExercises.lastIndex,
+                    onMoveUp = { vm.moveSessionExercise(idx, -1) },
+                    onMoveDown = { vm.moveSessionExercise(idx, 1) },
                     onUpdateSet = { updated, justDone ->
                         if (justDone && prefs.hapticsEnabled) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -598,6 +617,8 @@ private fun ActiveWorkoutView(
                         val sorted = exItem.sets.sortedBy { it.setIndex }
                         vm.addSet(exItem.sessionExercise.id, sorted.lastOrNull(), sorted.size)
                     },
+                    onAddWarmup = { vm.addWarmupSets(exItem) },
+                    onOpenNotes = { notesTarget = exItem },
                     onSwapExercise = { swapTarget = exItem },
                     onDeleteExercise = { vm.deleteSessionExercise(exItem.sessionExercise.id) },
                     onOpenBarbellModal = { w -> barbellSheetData = w to exItem.exercise },
@@ -666,6 +687,7 @@ private fun ActiveWorkoutView(
             exercises = allExercises,
             title = s.workout.swapExerciseTitle(s.exerciseName(target.exercise)),
             initialMuscleFilter = target.exercise.primaryMuscle,
+            swapSource = target.exercise,
             onSelect = { newEx ->
                 vm.swapExerciseInActiveSession(target.sessionExercise, newEx)
                 swapTarget = null
@@ -712,6 +734,92 @@ private fun ActiveWorkoutView(
         )
     }
 
+    if (showSessionNotesDialog) {
+        var noteInput by remember(session.session.id, session.session.notes) { mutableStateOf(session.session.notes) }
+        AlertDialog(
+            onDismissRequest = { showSessionNotesDialog = false },
+            containerColor = p.surface,
+            title = { Text(s.workout.sessionNotesTitle, color = p.ink, fontWeight = FontWeight.SemiBold) },
+            text = {
+                OutlinedTextField(
+                    value = noteInput,
+                    onValueChange = { noteInput = it },
+                    placeholder = { Text(s.workout.sessionNotesHint, fontSize = 12.sp, color = p.ink3) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3,
+                    maxLines = 6
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.updateSessionNotes(session.session.id, noteInput, showToast = true)
+                        showSessionNotesDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
+                ) { Text(s.common.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSessionNotesDialog = false }) { Text(s.common.cancel, color = p.ink2) }
+            }
+        )
+    }
+
+    notesTarget?.let { target ->
+        var personalInput by remember(target.exercise.id, target.exercise.personalNotes) {
+            mutableStateOf(target.exercise.personalNotes)
+        }
+        var sessionExInput by remember(target.sessionExercise.id, target.sessionExercise.notes) {
+            mutableStateOf(target.sessionExercise.notes)
+        }
+        AlertDialog(
+            onDismissRequest = { notesTarget = null },
+            containerColor = p.surface,
+            title = {
+                Column {
+                    Text(s.workout.exerciseNotesDialogTitle, color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text(s.exerciseName(target.exercise), color = p.accent, fontSize = 12.sp)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = personalInput,
+                        onValueChange = { personalInput = it },
+                        label = { Text(s.workout.personalCueLabel, fontSize = 11.sp) },
+                        placeholder = { Text(s.workout.personalCueHint, fontSize = 12.sp, color = p.ink3) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4
+                    )
+                    OutlinedTextField(
+                        value = sessionExInput,
+                        onValueChange = { sessionExInput = it },
+                        label = { Text(s.workout.sessionNoteLabel, fontSize = 11.sp) },
+                        placeholder = { Text(s.workout.sessionNoteHint, fontSize = 12.sp, color = p.ink3) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.updateExercisePersonalNotes(target.exercise.id, personalInput)
+                        vm.updateSessionExerciseNotes(target.sessionExercise.id, sessionExInput)
+                        vm.emitToast(s.toast.notesSaved)
+                        notesTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
+                ) { Text(s.common.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { notesTarget = null }) { Text(s.common.cancel, color = p.ink2) }
+            }
+        )
+    }
+
     if (showDiscardConfirm) {
         AlertDialog(
             onDismissRequest = { showDiscardConfirm = false },
@@ -739,14 +847,22 @@ private fun ActiveWorkoutView(
 private fun ActiveExerciseCard(
     item: SessionExerciseWithDetails,
     previousSets: List<SetLogEntity>,
+    stepKg: Float,
     barbellWeightKg: Float,
     availablePlates: List<PlateSpec>,
+    derivedOneRepMax: Float?,
     showRir: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onUpdateSet: (SetLogEntity, Boolean) -> Unit,
     onOpenWeightKeypad: (SetLogEntity) -> Unit,
     onOpenRepsKeypad: (SetLogEntity) -> Unit,
     onOpenRpePicker: (SetLogEntity) -> Unit,
     onAddSet: () -> Unit,
+    onAddWarmup: () -> Unit,
+    onOpenNotes: () -> Unit,
     onSwapExercise: () -> Unit,
     onDeleteExercise: () -> Unit,
     onOpenBarbellModal: (Float) -> Unit,
@@ -761,11 +877,27 @@ private fun ActiveExerciseCard(
     val firstIncompleteId = sortedSets.firstOrNull { !it.isCompleted }?.id
     val isSuperset = se.supersetGroupId != null
     val isBarbell = ex.equipment == EquipmentType.BARBELL || ex.equipment == EquipmentType.SMITH
+    val hasWarmupAlready = sortedSets.any { it.setType == SetType.WARMUP }
 
     val activeRefWeight = sortedSets.lastOrNull { it.weightKg > 0f }?.weightKg ?: barbellWeightKg
     val plateSummary = remember(activeRefWeight, barbellWeightKg, availablePlates) {
         if (isBarbell) BarbellPlateSolver.solveForTotalWeight(activeRefWeight, barbellWeightKg, availablePlates) else null
     }
+    val progressionRec = remember(previousSets, se.targetRepMin, se.targetRepMax, se.targetRpe, stepKg, se.progressionType, derivedOneRepMax) {
+        if (ex.weightMode != WeightMode.CARDIO && previousSets.isNotEmpty()) {
+            ProgressionEngine.suggestNextTarget(
+                previousWorkingSets = previousSets.map { HistoricalSetSample(it.weightKg, it.reps, it.rpe) },
+                repMin = se.targetRepMin,
+                repMax = se.targetRepMax,
+                targetRpe = se.targetRpe,
+                stepKg = stepKg,
+                progressionType = se.progressionType,
+                derivedOneRepMax = derivedOneRepMax
+            )
+        } else null
+    }
+    val canOfferWarmup = !hasWarmupAlready && ex.weightMode != WeightMode.CARDIO &&
+        (isBarbell || sortedSets.any { it.setType != SetType.WARMUP && it.weightKg > stepKg })
 
     val latestCompletedWithRpe = sortedSets.lastOrNull { it.isCompleted && it.rpe != null && it.weightKg > 0f && it.reps > 0 }
         ?: sortedSets.lastOrNull { it.rpe != null && it.weightKg > 0f && it.reps > 0 }
@@ -810,40 +942,103 @@ private fun ActiveExerciseCard(
                     color = p.ink,
                     modifier = Modifier.padding(top = 2.dp)
                 )
-                if (se.notes.isNotBlank()) {
-                    Text(text = s.templateNote(se.notes), fontSize = 11.sp, color = p.ink2, modifier = Modifier.padding(top = 2.dp))
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isBarbell && plateSummary != null) {
+                if (ex.personalNotes.isNotBlank()) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .padding(top = 4.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(p.accentSoft)
-                            .border(0.8.dp, p.accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                            .clickable { onOpenBarbellModal(activeRefWeight) }
-                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                            .clickable { onOpenNotes() }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = if (plateSummary.perSideKg > 0f)
-                                s.workout.perSideShort(BarbellPlateSolver.formatWeightShort(plateSummary.perSideKg))
-                            else s.plate.emptyBarShort,
+                            text = ex.personalNotes,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
                             color = p.accent,
-                            style = ForgeTheme.tabular
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                IconButton(onClick = onShowTechnique, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.PlayCircleOutline, contentDescription = s.catalog.techniqueHeader, tint = p.accent, modifier = Modifier.size(18.dp))
+                if (se.notes.isNotBlank()) {
+                    Text(
+                        text = s.templateNote(se.notes),
+                        fontSize = 11.sp,
+                        color = p.ink2,
+                        modifier = Modifier
+                            .padding(top = 3.dp)
+                            .clickable { onOpenNotes() }
+                    )
                 }
-                IconButton(onClick = onSwapExercise, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.SwapHoriz, contentDescription = s.common.swapContentDesc, tint = p.ink2, modifier = Modifier.size(18.dp))
+                if (progressionRec != null) {
+                    val weightStr = if (progressionRec.suggestedWeightKg > 0f) {
+                        BarbellPlateSolver.formatWeightShort(progressionRec.suggestedWeightKg)
+                    } else ""
+                    val reasonText = s.progressionReason(progressionRec, BarbellPlateSolver.formatWeightShort(stepKg))
+                    Text(
+                        text = s.workout.progressionTargetBadge(weightStr, progressionRec.suggestedReps, reasonText),
+                        fontSize = 11.sp,
+                        color = p.success,
+                        fontWeight = FontWeight.Medium,
+                        style = ForgeTheme.tabular,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
                 }
-                IconButton(onClick = onDeleteExercise, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = s.common.removeContentDesc, tint = p.ink3, modifier = Modifier.size(18.dp))
+            }
+
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isBarbell && plateSummary != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.accentSoft)
+                                .border(0.8.dp, p.accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                .clickable { onOpenBarbellModal(activeRefWeight) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (plateSummary.perSideKg > 0f)
+                                    s.workout.perSideShort(BarbellPlateSolver.formatWeightShort(plateSummary.perSideKg))
+                                else s.plate.emptyBarShort,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.accent,
+                                style = ForgeTheme.tabular
+                            )
+                        }
+                    }
+                    IconButton(onClick = onShowTechnique, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Rounded.PlayCircleOutline, contentDescription = s.catalog.techniqueHeader, tint = p.accent, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onOpenNotes, modifier = Modifier.size(30.dp)) {
+                        val hasAnyNotes = ex.personalNotes.isNotBlank() || se.notes.isNotBlank()
+                        Icon(
+                            imageVector = Icons.Rounded.EditNote,
+                            contentDescription = s.workout.notesContentDesc,
+                            tint = if (hasAnyNotes) p.accent else p.ink2,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (canMoveUp) {
+                        IconButton(onClick = onMoveUp, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = s.workout.moveUpContentDesc, tint = p.ink3, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (canMoveDown) {
+                        IconButton(onClick = onMoveDown, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = s.workout.moveDownContentDesc, tint = p.ink3, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    IconButton(onClick = onSwapExercise, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.SwapHoriz, contentDescription = s.common.swapContentDesc, tint = p.ink2, modifier = Modifier.size(17.dp))
+                    }
+                    IconButton(onClick = onDeleteExercise, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = s.common.removeContentDesc, tint = p.ink3, modifier = Modifier.size(17.dp))
+                    }
                 }
             }
         }
@@ -867,8 +1062,14 @@ private fun ActiveExerciseCard(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            sortedSets.forEachIndexed { idx, setLog ->
-                val prev = previousSets.getOrNull(idx)
+            var workingCounter = 0
+            sortedSets.forEach { setLog ->
+                val isWorkingLike = setLog.setType != SetType.WARMUP
+                val displayNum = if (isWorkingLike) {
+                    workingCounter++
+                    workingCounter
+                } else 0
+                val prev = if (isWorkingLike) previousSets.getOrNull(displayNum - 1) else null
                 if (ex.weightMode == WeightMode.CARDIO) {
                     CardioSetRow(
                         setLog = setLog,
@@ -878,7 +1079,7 @@ private fun ActiveExerciseCard(
                 } else {
                     SetLogRow(
                         setLog = setLog,
-                        displayIndex = idx + 1,
+                        displayIndex = displayNum.coerceAtLeast(1),
                         isActiveFocus = setLog.id == firstIncompleteId,
                         prevSet = prev,
                         showRir = showRir,
@@ -937,17 +1138,36 @@ private fun ActiveExerciseCard(
 
         if (ex.weightMode != WeightMode.CARDIO) {
             Spacer(Modifier.height(10.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(p.surfaceElevated)
-                    .border(0.8.dp, p.lineStrong, RoundedCornerShape(12.dp))
-                    .clickable { onAddSet() },
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(s.workout.addSetBtn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.ink2)
+                if (canOfferWarmup) {
+                    Box(
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(p.warning.copy(alpha = 0.14f))
+                            .border(0.8.dp, p.warning.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .clickable { onAddWarmup() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(s.workout.addWarmupBtn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.warning)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.surfaceElevated)
+                        .border(0.8.dp, p.lineStrong, RoundedCornerShape(12.dp))
+                        .clickable { onAddSet() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(s.workout.addSetBtn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.ink2)
+                }
             }
         }
     }
@@ -1150,6 +1370,8 @@ private fun ActiveSessionTelemetryBar(
     doneSets: Int,
     totalSets: Int,
     totalTonnage: Int,
+    hasNotes: Boolean,
+    onOpenNotes: () -> Unit,
     onDiscard: () -> Unit,
     onFinish: () -> Unit
 ) {
@@ -1203,7 +1425,18 @@ private fun ActiveSessionTelemetryBar(
                         style = ForgeTheme.tabular
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onOpenNotes, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.EditNote,
+                            contentDescription = s.workout.notesContentDesc,
+                            tint = if (hasNotes) p.accent else p.ink2,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     TextButton(
                         onClick = onDiscard,
                         contentPadding = PaddingValues(horizontal = 8.dp)
@@ -1421,6 +1654,7 @@ fun ExercisePickerModal(
     exercises: List<ExerciseEntity>,
     title: String,
     initialMuscleFilter: MuscleGroup? = null,
+    swapSource: ExerciseEntity? = null,
     onSelect: (ExerciseEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1429,8 +1663,20 @@ fun ExercisePickerModal(
     var query by remember { mutableStateOf("") }
     var selectedMuscle by remember { mutableStateOf(initialMuscleFilter) }
 
-    val filtered = remember(exercises, query, selectedMuscle, s) {
+    val alternatives = remember(swapSource, exercises) {
+        if (swapSource != null) {
+            ExerciseSimilarityEngine.suggestAlternatives(swapSource, exercises, limit = 5)
+        } else emptyList()
+    }
+    val showAlternatives = swapSource != null && query.isBlank() &&
+        (selectedMuscle == null || selectedMuscle == swapSource.primaryMuscle) &&
+        alternatives.isNotEmpty()
+    val altIds = remember(alternatives) { alternatives.map { it.id }.toSet() }
+
+    val filtered = remember(exercises, query, selectedMuscle, s, showAlternatives, altIds, swapSource) {
         exercises.filter { ex ->
+            if (swapSource != null && ex.id == swapSource.id) return@filter false
+            if (showAlternatives && ex.id in altIds) return@filter false
             val matchMuscle = selectedMuscle == null || ex.primaryMuscle == selectedMuscle
             val q = query.trim().lowercase()
             val matchQuery = q.isEmpty() || s.exerciseName(ex).lowercase().contains(q) || ex.nameRu.lowercase().contains(q) || ex.nameEn.lowercase().contains(q)
@@ -1494,6 +1740,49 @@ fun ExercisePickerModal(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(bottom = 20.dp)
             ) {
+                if (showAlternatives) {
+                    item {
+                        Text(
+                            text = s.workout.smartAlternativesHeader,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.accent,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(alternatives, key = { "alt_${it.id}" }) { ex ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(p.accentSoft)
+                                .border(0.9.dp, p.accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                .clickable { onSelect(ex) }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(s.exerciseName(ex), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                                Text("${s.enums.muscleGroup(ex.primaryMuscle)} · ${s.enums.equipmentType(ex.equipment)}", fontSize = 11.sp, color = p.accent)
+                            }
+                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    if (filtered.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = s.workout.allExercisesHeader,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.8.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.ink3,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                            )
+                        }
+                    }
+                }
                 items(filtered, key = { it.id }) { ex ->
                     Row(
                         modifier = Modifier

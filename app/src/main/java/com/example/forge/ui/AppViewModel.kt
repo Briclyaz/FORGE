@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.forge.BuildConfig
 import com.example.forge.ForgeApp
 import com.example.forge.data.local.entity.BodyMeasurementEntity
 import com.example.forge.data.local.entity.DailyTrackerEntity
@@ -13,10 +14,14 @@ import com.example.forge.data.local.entity.ProgramDayWithExercises
 import com.example.forge.data.local.entity.ProgramEntity
 import com.example.forge.data.local.entity.ProgramWithDays
 import com.example.forge.data.local.entity.SessionExerciseEntity
+import com.example.forge.data.local.entity.SessionExerciseWithDetails
 import com.example.forge.data.local.entity.SetLogEntity
 import com.example.forge.data.local.entity.TemplateExerciseEntity
 import com.example.forge.data.local.entity.WorkoutSessionWithDetails
 import com.example.forge.data.preferences.UserPreferences
+import com.example.forge.data.update.GitHubUpdateManager
+import com.example.forge.data.update.UpdateCheckResult
+import com.example.forge.data.update.UpdateReleaseInfo
 import com.example.forge.domain.i18n.AppLanguage
 import com.example.forge.domain.i18n.AppStrings
 import com.example.forge.domain.i18n.StringsRegistry
@@ -35,9 +40,12 @@ import com.example.forge.domain.model.ProgressionType
 import com.example.forge.domain.model.SetType
 import com.example.forge.domain.model.SplitType
 import com.example.forge.domain.model.ThemeMode
+import com.example.forge.domain.model.UpdateChannel
 import com.example.forge.domain.model.WeightMode
 import com.example.forge.service.RestTimerController
 import com.example.forge.service.RestTimerState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -45,10 +53,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.util.UUID
 
 data class WorkoutFinishSummary(
@@ -58,6 +68,25 @@ data class WorkoutFinishSummary(
     val totalTonnageKg: Int,
     val newPrCount: Int
 )
+
+sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data object UpToDate : UpdateUiState
+    data class Available(val release: UpdateReleaseInfo, val showPrompt: Boolean) : UpdateUiState
+    data class Downloading(
+        val release: UpdateReleaseInfo,
+        val progress: Float?,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : UpdateUiState
+    data class ReadyToInstall(
+        val release: UpdateReleaseInfo,
+        val apkFile: File,
+        val needsPermission: Boolean
+    ) : UpdateUiState
+    data class Error(val message: String, val isRateLimit: Boolean = false) : UpdateUiState
+}
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ForgeApp
@@ -109,6 +138,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _showPlanWizard = MutableStateFlow(false)
     val showPlanWizard: StateFlow<Boolean> = _showPlanWizard.asStateFlow()
 
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
+    private var hasCheckedUpdatesOnStartup = false
+    private var updateJob: Job? = null
+
     fun openPlanWizard() { _showPlanWizard.value = true }
     fun closePlanWizard() { _showPlanWizard.value = false }
 
@@ -119,6 +154,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             preferences.collect { p ->
                 RestTimerController.configureFeedback(p.soundEnabled, p.hapticsEnabled, p.language)
+            }
+        }
+        viewModelScope.launch {
+            if (!hasCheckedUpdatesOnStartup) {
+                hasCheckedUpdatesOnStartup = true
+                val initialPrefs = repo.prefs.preferencesFlow.first()
+                if (initialPrefs.autoCheckUpdates) {
+                    performUpdateCheck(
+                        channel = initialPrefs.updateChannel,
+                        skippedTag = initialPrefs.skippedUpdateTag,
+                        manual = false
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -246,6 +294,85 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSessionExercise(sessionExerciseId: String) {
         viewModelScope.launch {
             repo.deleteSessionExercise(sessionExerciseId)
+        }
+    }
+
+    fun moveSessionExercise(fromIndex: Int, delta: Int) {
+        val sess = activeSession.value ?: return
+        viewModelScope.launch {
+            repo.moveSessionExercise(sess, fromIndex, delta)
+        }
+    }
+
+    fun addWarmupSets(item: SessionExerciseWithDetails) {
+        viewModelScope.launch {
+            val count = repo.addWarmupSetsToSessionExercise(item, activeGymProfile.value)
+            if (count > 0) {
+                emitToast(s().toast.warmupSetsAdded(count))
+            }
+        }
+    }
+
+    fun updateSessionNotes(sessionId: String, notes: String, showToast: Boolean = false) {
+        viewModelScope.launch {
+            repo.updateSessionNotes(sessionId, notes)
+            if (showToast) emitToast(s().toast.notesSaved)
+        }
+    }
+
+    fun updateSessionExerciseNotes(sessionExerciseId: String, notes: String) {
+        viewModelScope.launch {
+            repo.updateSessionExerciseNotes(sessionExerciseId, notes)
+        }
+    }
+
+    fun updateExercisePersonalNotes(exerciseId: String, notes: String) {
+        viewModelScope.launch {
+            repo.updateExercisePersonalNotes(exerciseId, notes)
+        }
+    }
+
+    fun updateHistorySet(setLog: SetLogEntity, exerciseId: String) {
+        viewModelScope.launch {
+            repo.updateCompletedSessionSet(setLog, exerciseId)
+        }
+    }
+
+    fun addHistorySet(sessionExerciseId: String, exerciseId: String, templateSet: SetLogEntity?, nextIndex: Int) {
+        viewModelScope.launch {
+            val newSet = SetLogEntity(
+                id = UUID.randomUUID().toString(),
+                sessionExerciseId = sessionExerciseId,
+                setIndex = nextIndex,
+                setType = SetType.WORKING,
+                weightKg = templateSet?.weightKg ?: 0f,
+                reps = templateSet?.reps ?: 10,
+                rpe = templateSet?.rpe,
+                isCompleted = true,
+                completedAt = System.currentTimeMillis()
+            )
+            repo.updateCompletedSessionSet(newSet, exerciseId)
+        }
+    }
+
+    fun deleteHistorySet(setId: String, exerciseId: String) {
+        viewModelScope.launch {
+            repo.deleteCompletedSessionSet(setId, exerciseId)
+        }
+    }
+
+    fun deleteCompletedSession(session: WorkoutSessionWithDetails) {
+        viewModelScope.launch {
+            repo.deleteCompletedSession(session)
+            emitToast(s().toast.sessionDeleted)
+        }
+    }
+
+    fun repeatCompletedWorkout(source: WorkoutSessionWithDetails) {
+        viewModelScope.launch {
+            _sessionPrCount.value = 0
+            repo.repeatCompletedSession(source, activeGymProfile.value)
+            emitToast(s().toast.workoutRepeated)
         }
     }
 
@@ -480,7 +607,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             val strings = s()
+            val existing = id?.let { targetId -> gymProfiles.value.find { it.id == targetId } }
             val profileId = id ?: "gym_${UUID.randomUUID()}"
+            val shouldBeActive = existing?.isActive ?: true
             repo.saveGymProfile(
                 GymProfileEntity(
                     id = profileId,
@@ -490,10 +619,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     dumbbellStepKg = dumbbellStepKg,
                     maxDumbbellKg = maxDumbbellKg,
                     platesJson = json.encodeToString(plates),
-                    isActive = true
+                    isActive = shouldBeActive
                 )
             )
-            repo.setActiveGymProfile(profileId)
+            if (existing == null) {
+                repo.setActiveGymProfile(profileId)
+            }
             emitToast(strings.toast.gymSaved)
         }
     }
@@ -674,5 +805,144 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val baseEx = exercises.value.find { it.id == baseId } ?: return null
         val base1RM = baseEx.personalBest1RM ?: baseEx.manual1RM ?: return null
         return ((base1RM * ex.baseCoef) * 10f).toInt() / 10f
+    }
+
+    // ==================== GITHUB APK UPDATES ====================
+
+    fun checkForUpdates(manual: Boolean = true) {
+        val current = _updateState.value
+        if (current is UpdateUiState.Checking || current is UpdateUiState.Downloading) return
+        viewModelScope.launch {
+            val prefsNow = preferences.value
+            performUpdateCheck(
+                channel = prefsNow.updateChannel,
+                skippedTag = if (manual) "" else prefsNow.skippedUpdateTag,
+                manual = manual
+            )
+        }
+    }
+
+    private suspend fun performUpdateCheck(
+        channel: UpdateChannel,
+        skippedTag: String,
+        manual: Boolean
+    ) {
+        if (manual) {
+            _updateState.value = UpdateUiState.Checking
+        }
+        when (val result = GitHubUpdateManager.checkForUpdate(channel, BuildConfig.VERSION_NAME)) {
+            is UpdateCheckResult.UpdateAvailable -> {
+                val release = result.release
+                if (!manual && skippedTag.isNotBlank() && release.tagName.equals(skippedTag, ignoreCase = true)) {
+                    _updateState.value = UpdateUiState.Idle
+                } else {
+                    _updateState.value = UpdateUiState.Available(release = release, showPrompt = true)
+                }
+            }
+            is UpdateCheckResult.UpToDate -> {
+                _updateState.value = if (manual) UpdateUiState.UpToDate else UpdateUiState.Idle
+                if (manual) {
+                    emitToast(s().updates.upToDateLabel)
+                }
+            }
+            is UpdateCheckResult.Error -> {
+                if (manual) {
+                    _updateState.value = UpdateUiState.Error(result.message, result.isRateLimit)
+                    val msg = if (result.isRateLimit) s().updates.rateLimitError else s().updates.errorPrefix(result.message)
+                    emitToast(msg)
+                } else {
+                    _updateState.value = UpdateUiState.Idle
+                }
+            }
+        }
+    }
+
+    fun startUpdateDownload(release: UpdateReleaseInfo) {
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            _updateState.value = UpdateUiState.Downloading(
+                release = release,
+                progress = null,
+                downloadedBytes = 0L,
+                totalBytes = release.apkSizeBytes
+            )
+            try {
+                val apkFile = GitHubUpdateManager.downloadApk(app, release) { progress, downloaded, total ->
+                    _updateState.value = UpdateUiState.Downloading(
+                        release = release,
+                        progress = progress,
+                        downloadedBytes = downloaded,
+                        totalBytes = total
+                    )
+                }
+                val canInstall = GitHubUpdateManager.canInstallPackages(app)
+                _updateState.value = UpdateUiState.ReadyToInstall(
+                    release = release,
+                    apkFile = apkFile,
+                    needsPermission = !canInstall
+                )
+                if (canInstall) {
+                    GitHubUpdateManager.launchApkInstaller(app, apkFile)
+                }
+            } catch (_: CancellationException) {
+                _updateState.value = UpdateUiState.Available(release = release, showPrompt = false)
+            } catch (t: Throwable) {
+                val msg = t.message ?: t::class.java.simpleName
+                _updateState.value = UpdateUiState.Error(msg)
+                emitToast(s().updates.errorPrefix(msg))
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateJob?.cancel()
+        updateJob = null
+        val current = _updateState.value
+        if (current is UpdateUiState.Downloading) {
+            _updateState.value = UpdateUiState.Available(current.release, showPrompt = false)
+        }
+    }
+
+    fun openUpdatePrompt(release: UpdateReleaseInfo) {
+        _updateState.value = UpdateUiState.Available(release = release, showPrompt = true)
+    }
+
+    fun dismissUpdatePrompt() {
+        when (val current = _updateState.value) {
+            is UpdateUiState.Available -> _updateState.value = current.copy(showPrompt = false)
+            is UpdateUiState.ReadyToInstall -> _updateState.value = UpdateUiState.Available(current.release, showPrompt = false)
+            is UpdateUiState.Error -> _updateState.value = UpdateUiState.Idle
+            else -> Unit
+        }
+    }
+
+    fun skipUpdateVersion(tagName: String) {
+        updatePreferences { it.copy(skippedUpdateTag = tagName) }
+        _updateState.value = UpdateUiState.Idle
+    }
+
+    fun setUpdateChannel(channel: UpdateChannel) {
+        updatePreferences { it.copy(updateChannel = channel, skippedUpdateTag = "") }
+        _updateState.value = UpdateUiState.Idle
+    }
+
+    fun tryInstallReadyApk() {
+        val current = _updateState.value as? UpdateUiState.ReadyToInstall ?: return
+        val canInstall = GitHubUpdateManager.canInstallPackages(app)
+        if (canInstall) {
+            _updateState.value = current.copy(needsPermission = false)
+            GitHubUpdateManager.launchApkInstaller(app, current.apkFile)
+        } else {
+            _updateState.value = current.copy(needsPermission = true)
+            app.startActivity(GitHubUpdateManager.buildInstallSettingsIntent(app))
+        }
+    }
+
+    fun onAppResumed() {
+        val current = _updateState.value as? UpdateUiState.ReadyToInstall ?: return
+        if (current.needsPermission && GitHubUpdateManager.canInstallPackages(app)) {
+            _updateState.value = current.copy(needsPermission = false)
+            GitHubUpdateManager.launchApkInstaller(app, current.apkFile)
+        }
     }
 }

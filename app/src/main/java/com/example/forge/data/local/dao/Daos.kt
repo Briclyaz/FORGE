@@ -82,6 +82,9 @@ interface ExerciseDao {
     @Query("UPDATE exercises SET nameRu = :nameRu, instructionsRu = :instructionsRu WHERE id = :id AND isCustom = 0")
     suspend fun updateLocalizedRu(id: String, nameRu: String, instructionsRu: String)
 
+    @Query("UPDATE exercises SET personalNotes = :notes WHERE id = :id")
+    suspend fun updatePersonalNotes(id: String, notes: String)
+
     @Query("DELETE FROM exercises WHERE id = :id AND isCustom = 1")
     suspend fun deleteCustom(id: String)
 }
@@ -171,6 +174,24 @@ interface WorkoutDao {
 
     @Query("SELECT * FROM set_logs WHERE sessionExerciseId = :sessionExerciseId ORDER BY setIndex ASC")
     suspend fun getSetsForSessionExercise(sessionExerciseId: String): List<SetLogEntity>
+
+    @Query(
+        """
+        SELECT sl.* FROM set_logs sl
+        INNER JOIN session_exercises se ON sl.sessionExerciseId = se.id
+        INNER JOIN workout_sessions ws ON se.sessionId = ws.id
+        WHERE se.exerciseId = :exerciseId
+          AND ws.isCompleted = 1
+          AND sl.isCompleted = 1
+        """
+    )
+    suspend fun getCompletedSetsForExercise(exerciseId: String): List<SetLogEntity>
+
+    @Query("UPDATE workout_sessions SET notes = :notes WHERE id = :sessionId")
+    suspend fun updateSessionNotes(sessionId: String, notes: String)
+
+    @Query("UPDATE session_exercises SET notes = :notes WHERE id = :sessionExerciseId")
+    suspend fun updateSessionExerciseNotes(sessionExerciseId: String, notes: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSession(session: WorkoutSessionEntity)

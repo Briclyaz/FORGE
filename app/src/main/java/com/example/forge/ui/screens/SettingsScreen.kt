@@ -30,11 +30,13 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +48,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -72,7 +75,9 @@ import com.example.forge.domain.model.AccentOption
 import com.example.forge.domain.model.Gender
 import com.example.forge.domain.model.IntensityMetric
 import com.example.forge.domain.model.ThemeMode
+import com.example.forge.domain.model.UpdateChannel
 import com.example.forge.ui.AppViewModel
+import com.example.forge.ui.UpdateUiState
 import com.example.forge.ui.components.ForgeCard
 import com.example.forge.ui.components.SegmentedRow
 import com.example.forge.ui.theme.ForgeTheme
@@ -120,7 +125,9 @@ private fun SettingsMainPane(
     val s = ForgeTheme.strings
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val updateState by vm.updateState.collectAsState()
     var showCreateGymDialog by remember { mutableStateOf(false) }
+    var editingGymProfile by remember { mutableStateOf<GymProfileEntity?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
     val exportJsonLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
@@ -234,6 +241,9 @@ private fun SettingsMainPane(
                 ToggleSettingRow(s.settings.timerSoundChime, prefs.soundEnabled) { v ->
                     vm.updatePreferences { it.copy(soundEnabled = v) }
                 }
+                ToggleSettingRow(s.settings.keepScreenOnWorkout, prefs.keepScreenOnDuringWorkout) { v ->
+                    vm.updatePreferences { it.copy(keepScreenOnDuringWorkout = v) }
+                }
                 ToggleSettingRow(s.settings.moduleNutritionTracker, prefs.enableNutritionTracker) { v ->
                     vm.updatePreferences { it.copy(enableNutritionTracker = v) }
                 }
@@ -313,9 +323,14 @@ private fun SettingsMainPane(
                                 color = p.ink3
                             )
                         }
-                        if (gymProfiles.size > 1) {
-                            IconButton(onClick = { vm.deleteGymProfile(gp.id) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = s.common.removeContentDesc, tint = p.danger, modifier = Modifier.size(16.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            IconButton(onClick = { editingGymProfile = gp }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.Edit, contentDescription = s.settings.editGymTitle, tint = p.ink2, modifier = Modifier.size(16.dp))
+                            }
+                            if (gymProfiles.size > 1) {
+                                IconButton(onClick = { vm.deleteGymProfile(gp.id) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = s.common.removeContentDesc, tint = p.danger, modifier = Modifier.size(16.dp))
+                                }
                             }
                         }
                     }
@@ -390,15 +405,129 @@ private fun SettingsMainPane(
                 ) { Text(s.settings.resetAllBtn, color = p.danger, fontSize = 12.sp) }
             }
         }
+
+        // GitHub APK Updates
+        item {
+            val u = s.updates
+            ForgeCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(u.sectionTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(p.accentSoft)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = u.currentVersionLabel(BuildConfig.VERSION_NAME),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.accent,
+                            style = ForgeTheme.tabular
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                ToggleSettingRow(u.autoCheckToggle, prefs.autoCheckUpdates) { enabled ->
+                    vm.updatePreferences { it.copy(autoCheckUpdates = enabled) }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(u.channelLabel, fontSize = 11.sp, color = p.ink3)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    UpdateChannel.entries.forEach { ch ->
+                        FilterChipBox(u.channelName(ch), prefs.updateChannel == ch) {
+                            vm.setUpdateChannel(ch)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                when (val st = updateState) {
+                    is UpdateUiState.Checking -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = p.accent
+                            )
+                            Text(u.checkingLabel, fontSize = 12.sp, color = p.ink2)
+                        }
+                    }
+                    is UpdateUiState.UpToDate -> {
+                        Text(u.upToDateLabel, fontSize = 12.sp, color = p.success, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    is UpdateUiState.Available -> {
+                        Text(
+                            text = u.availableBadge(st.release.displayVersion),
+                            fontSize = 12.sp,
+                            color = p.accent,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { vm.openUpdatePrompt(st.release) },
+                            modifier = Modifier.fillMaxWidth().height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
+                        ) {
+                            Text(u.downloadAndInstallBtn, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                    is UpdateUiState.Error -> {
+                        Text(
+                            text = if (st.isRateLimit) u.rateLimitError else u.errorPrefix(st.message),
+                            fontSize = 12.sp,
+                            color = p.danger
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    else -> Unit
+                }
+                if (updateState !is UpdateUiState.Checking && updateState !is UpdateUiState.Available) {
+                    OutlinedButton(
+                        onClick = { vm.checkForUpdates(manual = true) },
+                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(u.checkNowBtn, color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
     }
 
     if (showCreateGymDialog) {
-        CreateGymProfileDialog(
+        GymProfileEditorDialog(
+            existing = null,
+            initialPlateSpecs = BarbellPlateSolver.DEFAULT_PLATES,
             onSave = { name, bar, bStep, dStep, maxD, plates ->
                 vm.saveGymProfile(null, name, bar, bStep, dStep, maxD, plates)
                 showCreateGymDialog = false
             },
             onDismiss = { showCreateGymDialog = false }
+        )
+    }
+
+    editingGymProfile?.let { existing ->
+        val existingSpecs = remember(existing.id, existing.platesJson) {
+            vm.repo.parsePlates(existing)
+        }
+        GymProfileEditorDialog(
+            existing = existing,
+            initialPlateSpecs = existingSpecs,
+            onSave = { name, bar, bStep, dStep, maxD, plates ->
+                vm.saveGymProfile(existing.id, name, bar, bStep, dStep, maxD, plates)
+                editingGymProfile = null
+            },
+            onDismiss = { editingGymProfile = null }
         )
     }
 
@@ -452,7 +581,7 @@ fun AppInfoPane(
                             .background(p.accentSoft)
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
-                        Text(s.info.versionTag, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.accent)
+                        Text("v${BuildConfig.VERSION_NAME}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.accent)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -611,23 +740,49 @@ private fun ToggleSettingRow(label: String, checked: Boolean, onChange: (Boolean
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CreateGymProfileDialog(
+private fun GymProfileEditorDialog(
+    existing: GymProfileEntity?,
+    initialPlateSpecs: List<PlateSpec>,
     onSave: (String, Float, Float, Float, Float, List<PlateSpec>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
-    var name by remember { mutableStateOf(s.settings.defaultGymName) }
-    var barW by remember { mutableStateOf("20") }
-    var barStep by remember { mutableStateOf("2.5") }
-    var dbStep by remember { mutableStateOf("2") }
-    var maxDb by remember { mutableStateOf("40") }
-    val selectedPlates = remember { mutableStateListOf(25f, 20f, 15f, 10f, 5f, 2.5f, 1.25f) }
+    val maxPairsByWeight = remember(existing?.id, initialPlateSpecs) {
+        initialPlateSpecs.associate { it.weightKg to it.maxPairs }
+    }
+    var name by remember(existing?.id) {
+        mutableStateOf(existing?.let { s.gymProfileName(it) } ?: s.settings.defaultGymName)
+    }
+    var barW by remember(existing?.id) {
+        mutableStateOf(BarbellPlateSolver.formatWeightShort(existing?.barbellWeightKg ?: 20f))
+    }
+    var barStep by remember(existing?.id) {
+        mutableStateOf(BarbellPlateSolver.formatWeightShort(existing?.barbellStepKg ?: 2.5f))
+    }
+    var dbStep by remember(existing?.id) {
+        mutableStateOf(BarbellPlateSolver.formatWeightShort(existing?.dumbbellStepKg ?: 2f))
+    }
+    var maxDb by remember(existing?.id) {
+        mutableStateOf(BarbellPlateSolver.formatWeightShort(existing?.maxDumbbellKg ?: 40f))
+    }
+    val selectedPlates = remember(existing?.id) {
+        mutableStateListOf<Float>().apply {
+            val weights = initialPlateSpecs.map { it.weightKg }.ifEmpty { listOf(25f, 20f, 15f, 10f, 5f, 2.5f, 1.25f) }
+            addAll(weights)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = p.surface,
-        title = { Text(s.settings.newGymTitle, color = p.ink, fontWeight = FontWeight.SemiBold) },
+        title = {
+            Text(
+                text = if (existing == null) s.settings.newGymTitle else s.settings.editGymTitle,
+                color = p.ink,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -656,7 +811,7 @@ private fun CreateGymProfileDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val specs = selectedPlates.sortedDescending().map { PlateSpec(it, null) }
+                    val specs = selectedPlates.sortedDescending().map { PlateSpec(it, maxPairsByWeight[it]) }
                     onSave(
                         name,
                         barW.replace(',', '.').toFloatOrNull() ?: 20f,

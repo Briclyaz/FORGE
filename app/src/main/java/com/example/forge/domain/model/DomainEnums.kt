@@ -112,3 +112,18 @@ enum class GymEquipmentAccess(val labelRu: String, val subtitleRu: String) {
     DUMBBELL_ONLY("Только гантели", "Скамья/пол и набор гантелей"),
     BODYWEIGHT_HOME("Свой вес / турник", "Без железа: турник, брусья, пол")
 }
+
+@Serializable
+enum class UpdateChannel {
+    STABLE,
+    BETA;
+
+    companion object {
+        fun defaultForVersion(versionName: String): UpdateChannel =
+            if (versionName.contains("beta", ignoreCase = true) ||
+                versionName.contains("alpha", ignoreCase = true) ||
+                versionName.contains("rc", ignoreCase = true) ||
+                versionName.contains("preview", ignoreCase = true)
+            ) BETA else STABLE
+    }
+}

@@ -882,6 +882,7 @@ private fun ExerciseDetailSheet(
     val eff1RM = vm.getEffective1RM(exercise)
     var pmInput by remember(exercise.id) { mutableStateOf(exercise.manual1RM?.let { BarbellPlateSolver.formatWeightShort(it) } ?: "") }
     var coefInput by remember(exercise.id) { mutableStateOf(exercise.baseCoef.toString()) }
+    var personalNotesInput by remember(exercise.id, exercise.personalNotes) { mutableStateOf(exercise.personalNotes) }
 
     val fmt = remember { SimpleDateFormat("dd.MM", Locale.getDefault()) }
     val historyPoints = remember(completedSessions, exercise.id) {
@@ -968,6 +969,22 @@ private fun ExerciseDetailSheet(
                         Text(cues, fontSize = 13.sp, color = p.ink, lineHeight = 18.sp)
                     }
                 }
+            }
+
+            ForgeCard(backgroundColor = p.surfaceElevated, borderColor = p.lineStrong) {
+                Text(s.catalog.personalNotesHeader, fontSize = 10.sp, letterSpacing = 0.8.sp, color = p.accent, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = personalNotesInput,
+                    onValueChange = {
+                        personalNotesInput = it
+                        vm.updateExercisePersonalNotes(exercise.id, it)
+                    },
+                    placeholder = { Text(s.catalog.personalNotesHint, fontSize = 12.sp, color = p.ink3) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 4
+                )
             }
 
             ForgeCard(backgroundColor = p.surfaceElevated, borderColor = p.lineStrong) {

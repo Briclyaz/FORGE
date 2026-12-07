@@ -9,11 +9,13 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.forge.BuildConfig
 import com.example.forge.domain.i18n.AppLanguage
 import com.example.forge.domain.model.AccentOption
 import com.example.forge.domain.model.Gender
 import com.example.forge.domain.model.IntensityMetric
 import com.example.forge.domain.model.ThemeMode
+import com.example.forge.domain.model.UpdateChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -48,7 +50,11 @@ data class UserPreferences(
     val restTargetF: Int = 70,
     val restTargetSteps: Int = 8500,
     val restBaseTdee: Int = 2000,
-    val quickStepPreset: Int = 5000
+    val quickStepPreset: Int = 5000,
+    val autoCheckUpdates: Boolean = true,
+    val updateChannel: UpdateChannel = UpdateChannel.defaultForVersion(BuildConfig.VERSION_NAME),
+    val skippedUpdateTag: String = "",
+    val keepScreenOnDuringWorkout: Boolean = false
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -81,71 +87,53 @@ class UserPreferencesRepository(private val context: Context) {
         val REST_STEPS = intPreferencesKey("rest_steps")
         val REST_TDEE = intPreferencesKey("rest_tdee")
         val QUICK_STEP = intPreferencesKey("quick_step")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
+        val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
     }
 
-    val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { p ->
-        UserPreferences(
-            onboardingCompleted = p[Keys.ONBOARDING_COMPLETED] ?: false,
-            language = enumOr(p[Keys.LANGUAGE], AppLanguage.systemDefault()),
-            userName = p[Keys.USER_NAME] ?: "Атлет",
-            gender = enumOr(p[Keys.GENDER], Gender.MALE),
-            heightCm = p[Keys.HEIGHT_CM] ?: 175f,
-            age = p[Keys.AGE] ?: 25,
-            startWeightKg = p[Keys.START_WEIGHT] ?: 80f,
-            themeMode = enumOr(p[Keys.THEME_MODE], ThemeMode.CARBON),
-            accentOption = enumOr(p[Keys.ACCENT], AccentOption.NEON_ORANGE),
-            intensityMetric = enumOr(p[Keys.INTENSITY_METRIC], IntensityMetric.RPE),
-            enableNutritionTracker = p[Keys.ENABLE_NUTRITION] ?: true,
-            enableBodyMeasurements = p[Keys.ENABLE_MEASUREMENTS] ?: true,
-            autoStartRestTimer = p[Keys.AUTO_TIMER] ?: true,
-            defaultRestSeconds = p[Keys.DEFAULT_REST] ?: 90,
-            hapticsEnabled = p[Keys.HAPTICS] ?: true,
-            soundEnabled = p[Keys.SOUND] ?: true,
-            trainTargetKcal = p[Keys.TRAIN_KCAL] ?: 2200,
-            trainTargetP = p[Keys.TRAIN_P] ?: 160,
-            trainTargetF = p[Keys.TRAIN_F] ?: 70,
-            trainTargetSteps = p[Keys.TRAIN_STEPS] ?: 10000,
-            trainBaseTdee = p[Keys.TRAIN_TDEE] ?: 2300,
-            restTargetKcal = p[Keys.REST_KCAL] ?: 1950,
-            restTargetP = p[Keys.REST_P] ?: 160,
-            restTargetF = p[Keys.REST_F] ?: 70,
-            restTargetSteps = p[Keys.REST_STEPS] ?: 8500,
-            restBaseTdee = p[Keys.REST_TDEE] ?: 2000,
-            quickStepPreset = p[Keys.QUICK_STEP] ?: 5000
-        )
-    }
+    private val defaultChannel = UpdateChannel.defaultForVersion(BuildConfig.VERSION_NAME)
+
+    private fun fromPrefs(p: Preferences): UserPreferences = UserPreferences(
+        onboardingCompleted = p[Keys.ONBOARDING_COMPLETED] ?: false,
+        language = enumOr(p[Keys.LANGUAGE], AppLanguage.systemDefault()),
+        userName = p[Keys.USER_NAME] ?: "Атлет",
+        gender = enumOr(p[Keys.GENDER], Gender.MALE),
+        heightCm = p[Keys.HEIGHT_CM] ?: 175f,
+        age = p[Keys.AGE] ?: 25,
+        startWeightKg = p[Keys.START_WEIGHT] ?: 80f,
+        themeMode = enumOr(p[Keys.THEME_MODE], ThemeMode.CARBON),
+        accentOption = enumOr(p[Keys.ACCENT], AccentOption.NEON_ORANGE),
+        intensityMetric = enumOr(p[Keys.INTENSITY_METRIC], IntensityMetric.RPE),
+        enableNutritionTracker = p[Keys.ENABLE_NUTRITION] ?: true,
+        enableBodyMeasurements = p[Keys.ENABLE_MEASUREMENTS] ?: true,
+        autoStartRestTimer = p[Keys.AUTO_TIMER] ?: true,
+        defaultRestSeconds = p[Keys.DEFAULT_REST] ?: 90,
+        hapticsEnabled = p[Keys.HAPTICS] ?: true,
+        soundEnabled = p[Keys.SOUND] ?: true,
+        trainTargetKcal = p[Keys.TRAIN_KCAL] ?: 2200,
+        trainTargetP = p[Keys.TRAIN_P] ?: 160,
+        trainTargetF = p[Keys.TRAIN_F] ?: 70,
+        trainTargetSteps = p[Keys.TRAIN_STEPS] ?: 10000,
+        trainBaseTdee = p[Keys.TRAIN_TDEE] ?: 2300,
+        restTargetKcal = p[Keys.REST_KCAL] ?: 1950,
+        restTargetP = p[Keys.REST_P] ?: 160,
+        restTargetF = p[Keys.REST_F] ?: 70,
+        restTargetSteps = p[Keys.REST_STEPS] ?: 8500,
+        restBaseTdee = p[Keys.REST_TDEE] ?: 2000,
+        quickStepPreset = p[Keys.QUICK_STEP] ?: 5000,
+        autoCheckUpdates = p[Keys.AUTO_CHECK_UPDATES] ?: true,
+        updateChannel = enumOr(p[Keys.UPDATE_CHANNEL], defaultChannel),
+        skippedUpdateTag = p[Keys.SKIPPED_UPDATE_TAG] ?: "",
+        keepScreenOnDuringWorkout = p[Keys.KEEP_SCREEN_ON] ?: false
+    )
+
+    val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map(::fromPrefs)
 
     suspend fun update(transform: (UserPreferences) -> UserPreferences) {
         context.dataStore.edit { prefs ->
-            val current = UserPreferences(
-                onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
-                language = enumOr(prefs[Keys.LANGUAGE], AppLanguage.systemDefault()),
-                userName = prefs[Keys.USER_NAME] ?: "Атлет",
-                gender = enumOr(prefs[Keys.GENDER], Gender.MALE),
-                heightCm = prefs[Keys.HEIGHT_CM] ?: 175f,
-                age = prefs[Keys.AGE] ?: 25,
-                startWeightKg = prefs[Keys.START_WEIGHT] ?: 80f,
-                themeMode = enumOr(prefs[Keys.THEME_MODE], ThemeMode.CARBON),
-                accentOption = enumOr(prefs[Keys.ACCENT], AccentOption.NEON_ORANGE),
-                intensityMetric = enumOr(prefs[Keys.INTENSITY_METRIC], IntensityMetric.RPE),
-                enableNutritionTracker = prefs[Keys.ENABLE_NUTRITION] ?: true,
-                enableBodyMeasurements = prefs[Keys.ENABLE_MEASUREMENTS] ?: true,
-                autoStartRestTimer = prefs[Keys.AUTO_TIMER] ?: true,
-                defaultRestSeconds = prefs[Keys.DEFAULT_REST] ?: 90,
-                hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
-                soundEnabled = prefs[Keys.SOUND] ?: true,
-                trainTargetKcal = prefs[Keys.TRAIN_KCAL] ?: 2200,
-                trainTargetP = prefs[Keys.TRAIN_P] ?: 160,
-                trainTargetF = prefs[Keys.TRAIN_F] ?: 70,
-                trainTargetSteps = prefs[Keys.TRAIN_STEPS] ?: 10000,
-                trainBaseTdee = prefs[Keys.TRAIN_TDEE] ?: 2300,
-                restTargetKcal = prefs[Keys.REST_KCAL] ?: 1950,
-                restTargetP = prefs[Keys.REST_P] ?: 160,
-                restTargetF = prefs[Keys.REST_F] ?: 70,
-                restTargetSteps = prefs[Keys.REST_STEPS] ?: 8500,
-                restBaseTdee = prefs[Keys.REST_TDEE] ?: 2000,
-                quickStepPreset = prefs[Keys.QUICK_STEP] ?: 5000
-            )
+            val current = fromPrefs(prefs)
             val updated = transform(current)
             prefs[Keys.ONBOARDING_COMPLETED] = updated.onboardingCompleted
             prefs[Keys.LANGUAGE] = updated.language.name
@@ -174,6 +162,10 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.REST_STEPS] = updated.restTargetSteps
             prefs[Keys.REST_TDEE] = updated.restBaseTdee
             prefs[Keys.QUICK_STEP] = updated.quickStepPreset
+            prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
+            prefs[Keys.UPDATE_CHANNEL] = updated.updateChannel.name
+            prefs[Keys.SKIPPED_UPDATE_TAG] = updated.skippedUpdateTag
+            prefs[Keys.KEEP_SCREEN_ON] = updated.keepScreenOnDuringWorkout
         }
     }
 

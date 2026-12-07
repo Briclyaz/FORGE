@@ -9,10 +9,26 @@ data class HistoricalSetSample(
     val rpe: Float?
 )
 
+enum class ProgressionReasonKind {
+    FROM_1RM_RPE,
+    FIRST_WORKOUT,
+    DOUBLE_WEIGHT_UP,
+    DOUBLE_ADD_REPS,
+    LINEAR_WEIGHT_UP,
+    LINEAR_HOLD,
+    WAVE_INCREASE,
+    WAVE_DECREASE,
+    WAVE_HOLD,
+    PERCENT_1RM
+}
+
 data class ProgressionRecommendation(
     val suggestedWeightKg: Float,
     val suggestedReps: Int,
-    val reasonRu: String
+    val reasonRu: String,
+    val reasonKind: ProgressionReasonKind = ProgressionReasonKind.FIRST_WORKOUT,
+    val stepDeltaKg: Float = 0f,
+    val repCap: Int = 0
 )
 
 object ProgressionEngine {
@@ -39,7 +55,8 @@ object ProgressionEngine {
             return ProgressionRecommendation(
                 suggestedWeightKg = baseWeight,
                 suggestedReps = repMin,
-                reasonRu = if (baseWeight > 0f) "Расчёт по ПМ и RPE" else "Первая тренировка"
+                reasonRu = if (baseWeight > 0f) "Расчёт по ПМ и RPE" else "Первая тренировка",
+                reasonKind = if (baseWeight > 0f) ProgressionReasonKind.FROM_1RM_RPE else ProgressionReasonKind.FIRST_WORKOUT
             )
         }
 
@@ -53,13 +70,18 @@ object ProgressionEngine {
                     ProgressionRecommendation(
                         suggestedWeightKg = roundWeight(lastWeight + safeStep),
                         suggestedReps = repMin,
-                        reasonRu = "Все подходы ≥$repMax повт. → +${BarbellPlateSolver.formatWeightShort(safeStep)} кг"
+                        reasonRu = "Все подходы ≥$repMax повт. → +${BarbellPlateSolver.formatWeightShort(safeStep)} кг",
+                        reasonKind = ProgressionReasonKind.DOUBLE_WEIGHT_UP,
+                        stepDeltaKg = safeStep,
+                        repCap = repMax
                     )
                 } else {
                     ProgressionRecommendation(
                         suggestedWeightKg = lastWeight,
                         suggestedReps = (minRepsDone + 1).coerceIn(repMin, repMax),
-                        reasonRu = "Добрать повторения к $repMax"
+                        reasonRu = "Добрать повторения к $repMax",
+                        reasonKind = ProgressionReasonKind.DOUBLE_ADD_REPS,
+                        repCap = repMax
                     )
                 }
             }
@@ -68,13 +90,16 @@ object ProgressionEngine {
                     ProgressionRecommendation(
                         suggestedWeightKg = roundWeight(lastWeight + safeStep),
                         suggestedReps = repMin,
-                        reasonRu = "Линейный шаг +${BarbellPlateSolver.formatWeightShort(safeStep)} кг"
+                        reasonRu = "Линейный шаг +${BarbellPlateSolver.formatWeightShort(safeStep)} кг",
+                        reasonKind = ProgressionReasonKind.LINEAR_WEIGHT_UP,
+                        stepDeltaKg = safeStep
                     )
                 } else {
                     ProgressionRecommendation(
                         suggestedWeightKg = lastWeight,
                         suggestedReps = repMin,
-                        reasonRu = "Повторить прошлый вес"
+                        reasonRu = "Повторить прошлый вес",
+                        reasonKind = ProgressionReasonKind.LINEAR_HOLD
                     )
                 }
             }
@@ -85,10 +110,16 @@ object ProgressionEngine {
                     AutoregulationAction.DECREASE -> roundWeight(lastWeight * 0.95f)
                     else -> lastWeight
                 }
+                val kind = when (auto?.action) {
+                    AutoregulationAction.INCREASE -> ProgressionReasonKind.WAVE_INCREASE
+                    AutoregulationAction.DECREASE -> ProgressionReasonKind.WAVE_DECREASE
+                    else -> ProgressionReasonKind.WAVE_HOLD
+                }
                 ProgressionRecommendation(
                     suggestedWeightKg = nextW,
                     suggestedReps = repMin,
-                    reasonRu = auto?.labelRu ?: "По волне RPE"
+                    reasonRu = auto?.labelRu ?: "По волне RPE",
+                    reasonKind = kind
                 )
             }
             ProgressionType.PERCENT_1RM -> {
@@ -100,7 +131,8 @@ object ProgressionEngine {
                 ProgressionRecommendation(
                     suggestedWeightKg = recW,
                     suggestedReps = repMin,
-                    reasonRu = "От расчётного 1RM"
+                    reasonRu = "От расчётного 1RM",
+                    reasonKind = ProgressionReasonKind.PERCENT_1RM
                 )
             }
         }

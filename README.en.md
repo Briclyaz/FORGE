@@ -5,8 +5,8 @@
 <br /><br />
 
 <p>
-  <strong>100% offline Android strength training companion for set-by-set tracking, scientific RPE/RIR autoregulation,<br />
-  barbell plate solving, and progress analytics — with zero ads, zero subscriptions, and zero network permissions.</strong>
+  <strong>Offline-first Android strength training companion for set-by-set tracking, scientific RPE/RIR autoregulation,<br />
+  barbell plate solving, and progress analytics — with zero ads, zero subscriptions, and zero accounts or cloud servers.</strong>
 </p>
 
 <p>
@@ -19,8 +19,8 @@
   <img src="https://img.shields.io/badge/Android-12%2B%20(API%2031%E2%80%9337)-090A0D?style=for-the-badge&logo=android&logoColor=FF5A1F" alt="Android 12+" />
   <img src="https://img.shields.io/badge/Kotlin-2.3.21-090A0D?style=for-the-badge&logo=kotlin&logoColor=FF5A1F" alt="Kotlin 2.3.21" />
   <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-090A0D?style=for-the-badge&logo=jetpackcompose&logoColor=FF5A1F" alt="Jetpack Compose" />
-  <img src="https://img.shields.io/badge/Offline-Zero%20Network-FF5A1F?style=for-the-badge" alt="100% Offline" />
-  <img src="https://img.shields.io/badge/Version-v0.1-1B1E26?style=for-the-badge" alt="Version v0.1" />
+  <img src="https://img.shields.io/badge/Offline--First-100%25%20Local%20Data-FF5A1F?style=for-the-badge" alt="Offline-First" />
+  <img src="https://img.shields.io/badge/Version-v0.3%20BETA-1B1E26?style=for-the-badge" alt="Version v0.3 BETA" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1B1E26?style=for-the-badge" alt="GPL-3.0 License" /></a>
 </p>
 
@@ -41,7 +41,7 @@
 
 **FORGE** is engineered for real-world use right beside the squat rack: minimal taps, high-contrast dark surfaces without visual clutter, high-refresh-rate UI fluidity (`90 / 120 / 144+ Hz` display mode negotiation), and deterministic sports-science calculations under the hood.
 
-There is **no `INTERNET` permission** anywhere in `AndroidManifest.xml` — every workout log, custom split, body measurement, and user preference stays strictly on-device in SQLite (`Room`) and `DataStore`.
+Every workout log, custom split, body measurement, and user preference stays **strictly on-device** in SQLite (`Room`) and `DataStore` with zero telemetry or cloud accounts. The `INTERNET` permission is used **solely** for optional in-app APK update checks against GitHub Releases (`Briclyaz/FORGE`), which can be toggled off in Settings.
 
 ---
 
@@ -53,9 +53,9 @@ There is **no `INTERNET` permission** anywhere in `AndroidManifest.xml` — ever
       <h3>Zero-Friction Gym Logging</h3>
       <ul>
         <li><strong>Custom Gym Keypad</strong> (<code>GymKeypadBottomSheet</code>) with haptic feedback for fast one-handed weight and rep entry.</li>
-        <li><strong>Previous-session hints</strong> and real-time <code>e1RM</code> computation inline on every set row.</li>
-        <li><strong>Set types:</strong> Warmup (<code>W</code>), Working, Dropset (<code>D</code>), and Failure (<code>F</code>).</li>
-        <li><strong>Supersets & trisets</strong>, cardio time/distance blocks, and instant mid-workout exercise swapping.</li>
+        <li><strong>Previous-session hints</strong>, automatic <code>ProgressionEngine</code> weight/rep prefill, and live <code>e1RM</code> computation.</li>
+        <li><strong>One-tap warmup &amp; pinned cues:</strong> Warmup (<code>W</code>), Working, Dropset (<code>D</code>), Failure (<code>F</code>), auto-generated warmup sets, and permanent per-exercise cheat-sheet notes.</li>
+        <li><strong>Smart swap &amp; history control:</strong> muscle-matched alternative suggestions when equipment is busy, live exercise reordering, keep-screen-awake option, plus editing and repeating past workouts.</li>
         <li><strong>6 weight tracking modes:</strong> barbell total, dumbbell per hand (<code>×2</code> tonnage), unilateral single-side, bodyweight + added load, stack/machine, and cardio.</li>
         <li><strong>Automatic 1RM PR detection</strong> displayed in the post-workout summary.</li>
       </ul>

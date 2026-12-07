@@ -42,6 +42,7 @@ data class ExerciseEntity(
     val unilateralMultiplier: Int = 1,
     val instructionsRu: String = "",
     val instructionsEn: String = "",
+    val personalNotes: String = "",
     val mediaKey: String? = null,
     val baseExerciseId: String? = null,
     val baseCoef: Float = 1.0f,

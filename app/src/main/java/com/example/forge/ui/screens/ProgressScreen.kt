@@ -24,7 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,6 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,21 +57,26 @@ import androidx.compose.ui.unit.sp
 import com.example.forge.data.local.entity.BodyMeasurementEntity
 import com.example.forge.data.local.entity.DailyTrackerEntity
 import com.example.forge.data.local.entity.ExerciseEntity
+import com.example.forge.data.local.entity.SessionExerciseWithDetails
+import com.example.forge.data.local.entity.SetLogEntity
 import com.example.forge.data.local.entity.WorkoutSessionWithDetails
 import com.example.forge.data.preferences.UserPreferences
 import com.example.forge.domain.math.BarbellPlateSolver
 import com.example.forge.domain.math.BodyMetricsEngine
 import com.example.forge.domain.math.RtsRpeEngine
 import com.example.forge.domain.model.Gender
+import com.example.forge.domain.model.IntensityMetric
 import com.example.forge.domain.model.SetType
 import com.example.forge.domain.model.WeightMode
 import com.example.forge.ui.AppViewModel
 import com.example.forge.ui.components.BarChartCard
 import com.example.forge.ui.components.ChartPoint
+import com.example.forge.ui.components.GymKeypadBottomSheet
 import com.example.forge.ui.components.HorizontalVolumeBars
 import com.example.forge.ui.components.LineTrendChart
 import com.example.forge.ui.components.MacroDonutRow
 import com.example.forge.ui.components.ForgeCard
+import com.example.forge.ui.components.RpePickerBottomSheet
 import com.example.forge.ui.components.SegmentedRow
 import com.example.forge.ui.theme.ForgeTheme
 import java.text.SimpleDateFormat
@@ -88,6 +97,7 @@ fun ProgressScreen(
     trackerDays: List<DailyTrackerEntity>,
     measurements: List<BodyMeasurementEntity>,
     prefs: UserPreferences,
+    onOpenWorkoutTab: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = ForgeTheme.strings
@@ -121,7 +131,8 @@ fun ProgressScreen(
                 completedSessions = completedSessions,
                 exercises = exercises,
                 trackerDays = trackerDays,
-                prefs = prefs
+                prefs = prefs,
+                onOpenWorkoutTab = onOpenWorkoutTab
             )
             s.progress.tabTracker -> TrackerPane(
                 vm = vm,
@@ -145,12 +156,13 @@ private fun AnalyticsPane(
     completedSessions: List<WorkoutSessionWithDetails>,
     exercises: List<ExerciseEntity>,
     trackerDays: List<DailyTrackerEntity>,
-    prefs: UserPreferences
+    prefs: UserPreferences,
+    onOpenWorkoutTab: () -> Unit
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
     val fmt = remember { SimpleDateFormat("dd.MM", Locale.getDefault()) }
-    var inspectedSession by remember { mutableStateOf<WorkoutSessionWithDetails?>(null) }
+    var inspectedSessionId by remember { mutableStateOf<String?>(null) }
 
     val now = System.currentTimeMillis()
     val sevenDaysAgo = now - 7L * 24 * 3600 * 1000L
@@ -365,7 +377,7 @@ private fun AnalyticsPane(
                 }.toInt()
                 val durMin = (((ws.session.finishedAt ?: ws.session.startedAt) - ws.session.startedAt) / 60000L).toInt().coerceAtLeast(1)
 
-                ForgeCard(modifier = Modifier.clickable { inspectedSession = ws }) {
+                ForgeCard(modifier = Modifier.clickable { inspectedSessionId = ws.session.id }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -379,6 +391,16 @@ private fun AnalyticsPane(
                                 color = p.ink3,
                                 style = ForgeTheme.tabular
                             )
+                            if (ws.session.notes.isNotBlank()) {
+                                Text(
+                                    text = ws.session.notes,
+                                    fontSize = 11.sp,
+                                    color = p.ink2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
                         }
                         Text("$ton ${s.common.kg}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.accent, style = ForgeTheme.tabular)
                     }
@@ -387,10 +409,31 @@ private fun AnalyticsPane(
         }
     }
 
-    inspectedSession?.let { ws ->
-        SessionHistoryDetailSheet(session = ws, onDismiss = { inspectedSession = null })
+    val inspectedSession = inspectedSessionId?.let { id ->
+        completedSessions.find { it.session.id == id }
+    }
+    if (inspectedSession != null) {
+        SessionHistoryDetailSheet(
+            vm = vm,
+            session = inspectedSession,
+            showRir = prefs.intensityMetric == IntensityMetric.RIR,
+            onRepeat = {
+                vm.repeatCompletedWorkout(inspectedSession)
+                inspectedSessionId = null
+                onOpenWorkoutTab()
+            },
+            onDeleted = { inspectedSessionId = null },
+            onDismiss = { inspectedSessionId = null }
+        )
     }
 }
+
+private data class HistoryKeypadTarget(
+    val exercise: ExerciseEntity,
+    val setLog: SetLogEntity,
+    val isWeight: Boolean,
+    val stepKg: Float
+)
 
 @Composable
 private fun KpiTile(title: String, value: String, sub: String, modifier: Modifier = Modifier) {
@@ -405,12 +448,21 @@ private fun KpiTile(title: String, value: String, sub: String, modifier: Modifie
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SessionHistoryDetailSheet(
+    vm: AppViewModel,
     session: WorkoutSessionWithDetails,
+    showRir: Boolean,
+    onRepeat: () -> Unit,
+    onDeleted: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
     val fmt = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
+    var isEditing by remember(session.session.id) { mutableStateOf(false) }
+    var showDeleteConfirm by remember(session.session.id) { mutableStateOf(false) }
+    var sessionNoteText by remember(session.session.id, session.session.notes) { mutableStateOf(session.session.notes) }
+    var keypadTarget by remember { mutableStateOf<HistoryKeypadTarget?>(null) }
+    var rpeTarget by remember { mutableStateOf<Pair<ExerciseEntity, SetLogEntity>?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -425,25 +477,320 @@ private fun SessionHistoryDetailSheet(
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(session.session.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.ink)
-            Text(fmt.format(Date(session.session.startedAt)), fontSize = 12.sp, color = p.ink3)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(session.session.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.ink)
+                    Text(fmt.format(Date(session.session.startedAt)), fontSize = 12.sp, color = p.ink3)
+                }
+                IconButton(onClick = { showDeleteConfirm = true }, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = s.progress.deleteHistoryBtn,
+                        tint = p.danger,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
 
-            session.exercises.sortedBy { it.sessionExercise.orderIndex }.forEach { ex ->
-                ForgeCard(backgroundColor = p.surfaceElevated, borderColor = p.lineStrong) {
-                    Text(s.exerciseName(ex.exercise), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
-                    Spacer(Modifier.height(6.dp))
-                    ex.sets.sortedBy { it.setIndex }.filter { it.isCompleted }.forEachIndexed { idx, st ->
-                        val rpeStr = st.rpe?.let { " @ RPE ${String.format("%.1f", it)}" }.orEmpty()
-                        val e1rm = st.rpe?.let { RtsRpeEngine.calcE1RM(st.weightKg, st.reps, it) }
-                        val e1Str = e1rm?.let { " · e1RM ${BarbellPlateSolver.formatWeightShort(it)}" }.orEmpty()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onRepeat,
+                    modifier = Modifier.weight(1f).height(40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(s.progress.repeatWorkoutBtn, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { isEditing = !isEditing },
+                    modifier = Modifier.weight(1f).height(40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = null,
+                        tint = if (isEditing) p.accent else p.ink,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isEditing) s.progress.doneEditingBtn else s.progress.editHistoryBtn,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isEditing) p.accent else p.ink
+                    )
+                }
+            }
+
+            if (isEditing) {
+                OutlinedTextField(
+                    value = sessionNoteText,
+                    onValueChange = {
+                        sessionNoteText = it
+                        vm.updateSessionNotes(session.session.id, it)
+                    },
+                    label = { Text(s.progress.sessionNoteLabel) },
+                    placeholder = { Text(s.progress.sessionNotePlaceholder, fontSize = 12.sp, color = p.ink3) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 1,
+                    maxLines = 3
+                )
+            } else if (session.session.notes.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.surfaceElevated)
+                        .border(0.8.dp, p.lineStrong, RoundedCornerShape(12.dp))
+                        .padding(10.dp)
+                ) {
+                    Text(session.session.notes, fontSize = 12.sp, color = p.ink2, lineHeight = 17.sp)
+                }
+            }
+
+            session.exercises.sortedBy { it.sessionExercise.orderIndex }.forEach { exItem ->
+                HistoryExerciseCard(
+                    exItem = exItem,
+                    isEditing = isEditing,
+                    showRir = showRir,
+                    stepKg = vm.resolveStep(exItem.exercise),
+                    onUpdateExerciseNote = { vm.updateSessionExerciseNotes(exItem.sessionExercise.id, it) },
+                    onUpdateSet = { st -> vm.updateHistorySet(st, exItem.exercise.id) },
+                    onDeleteSet = { setId -> vm.deleteHistorySet(setId, exItem.exercise.id) },
+                    onAddSet = {
+                        val sorted = exItem.sets.sortedBy { it.setIndex }
+                        vm.addHistorySet(exItem.sessionExercise.id, exItem.exercise.id, sorted.lastOrNull(), sorted.size)
+                    },
+                    onOpenKeypad = { setLog, isWeight, step ->
+                        keypadTarget = HistoryKeypadTarget(exItem.exercise, setLog, isWeight, step)
+                    },
+                    onOpenRpe = { setLog -> rpeTarget = exItem.exercise to setLog }
+                )
+            }
+        }
+    }
+
+    keypadTarget?.let { target ->
+        val exTitle = s.exerciseName(target.exercise)
+        GymKeypadBottomSheet(
+            title = if (target.isWeight) s.workout.keypadWeightTitle(exTitle) else s.workout.keypadRepsTitle(exTitle),
+            initialValue = if (target.isWeight) target.setLog.weightKg else target.setLog.reps.toFloat(),
+            isDecimal = target.isWeight,
+            unitSuffix = if (target.isWeight) s.common.kg else s.common.repsShort,
+            stepDelta = target.stepKg,
+            onConfirm = { newVal ->
+                val updated = if (target.isWeight) {
+                    target.setLog.copy(weightKg = newVal, isCompleted = true)
+                } else {
+                    target.setLog.copy(reps = newVal.toInt().coerceAtLeast(0), isCompleted = true)
+                }
+                vm.updateHistorySet(updated, target.exercise.id)
+            },
+            onDismiss = { keypadTarget = null }
+        )
+    }
+
+    rpeTarget?.let { (ex, setLog) ->
+        RpePickerBottomSheet(
+            currentRpe = setLog.rpe,
+            showRir = showRir,
+            onSelect = { newRpe ->
+                vm.updateHistorySet(setLog.copy(rpe = newRpe, isCompleted = true), ex.id)
+            },
+            onDismiss = { rpeTarget = null }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = p.surface,
+            title = { Text(s.progress.deleteSessionConfirmTitle, color = p.ink, fontWeight = FontWeight.SemiBold) },
+            text = { Text(s.progress.deleteSessionConfirmBody, color = p.ink2) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    vm.deleteCompletedSession(session)
+                    onDeleted()
+                }) {
+                    Text(s.progress.deleteHistoryBtn, color = p.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(s.common.cancel, color = p.ink)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun HistoryExerciseCard(
+    exItem: SessionExerciseWithDetails,
+    isEditing: Boolean,
+    showRir: Boolean,
+    stepKg: Float,
+    onUpdateExerciseNote: (String) -> Unit,
+    onUpdateSet: (SetLogEntity) -> Unit,
+    onDeleteSet: (String) -> Unit,
+    onAddSet: () -> Unit,
+    onOpenKeypad: (SetLogEntity, Boolean, Float) -> Unit,
+    onOpenRpe: (SetLogEntity) -> Unit
+) {
+    val p = ForgeTheme.palette
+    val s = ForgeTheme.strings
+    var exNote by remember(exItem.sessionExercise.id, exItem.sessionExercise.notes) {
+        mutableStateOf(exItem.sessionExercise.notes)
+    }
+    val visibleSets = remember(exItem.sets, isEditing) {
+        val sorted = exItem.sets.sortedBy { it.setIndex }
+        if (isEditing) sorted else sorted.filter { it.isCompleted }
+    }
+
+    ForgeCard(backgroundColor = p.surfaceElevated, borderColor = p.lineStrong) {
+        Text(s.exerciseName(exItem.exercise), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+        if (isEditing) {
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = exNote,
+                onValueChange = {
+                    exNote = it
+                    onUpdateExerciseNote(it)
+                },
+                placeholder = { Text(s.progress.exerciseNotePlaceholder, fontSize = 11.sp, color = p.ink3) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else if (exItem.sessionExercise.notes.isNotBlank()) {
+            Text(
+                text = s.templateNote(exItem.sessionExercise.notes),
+                fontSize = 11.sp,
+                color = p.ink3,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        visibleSets.forEachIndexed { idx, st ->
+            if (!isEditing) {
+                val typePrefix = if (st.setType == SetType.WORKING) "${idx + 1}." else "${st.setType.shortLabel}."
+                val rpeStr = st.rpe?.let { r ->
+                    if (showRir) " @ RIR ${String.format("%.1f", RtsRpeEngine.rpeToRir(r))}"
+                    else " @ RPE ${String.format("%.1f", r)}"
+                }.orEmpty()
+                val e1rm = if (st.setType != SetType.WARMUP) st.rpe?.let { RtsRpeEngine.calcE1RM(st.weightKg, st.reps, it) } else null
+                val e1Str = e1rm?.let { " · e1RM ${BarbellPlateSolver.formatWeightShort(it)}" }.orEmpty()
+                Text(
+                    text = "$typePrefix ${BarbellPlateSolver.formatWeightShort(st.weightKg)} ${s.common.kg} × ${st.reps}$rpeStr$e1Str",
+                    fontSize = 12.sp,
+                    color = if (st.setType == SetType.WARMUP) p.ink3 else p.ink2,
+                    style = ForgeTheme.tabular
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val badgeText = if (st.setType == SetType.WORKING) "${idx + 1}" else st.setType.shortLabel
+                    val badgeColor = when (st.setType) {
+                        SetType.WARMUP -> p.warning
+                        SetType.DROPSET -> p.success
+                        SetType.FAILURE -> p.danger
+                        SetType.WORKING -> p.ink
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(p.surface)
+                            .border(0.8.dp, p.lineStrong, RoundedCornerShape(8.dp))
+                            .clickable {
+                                val order = SetType.entries
+                                val next = order[(order.indexOf(st.setType) + 1) % order.size]
+                                onUpdateSet(st.copy(setType = next))
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(badgeText, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = badgeColor, style = ForgeTheme.tabular)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(p.surface)
+                            .border(0.8.dp, p.lineStrong, RoundedCornerShape(8.dp))
+                            .clickable { onOpenKeypad(st, true, stepKg) },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
-                            text = "${idx + 1}. ${BarbellPlateSolver.formatWeightShort(st.weightKg)} ${s.common.kg} × ${st.reps}$rpeStr$e1Str",
+                            text = "${BarbellPlateSolver.formatWeightShort(st.weightKg)} ${s.common.kg}",
                             fontSize = 12.sp,
-                            color = p.ink2,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.ink,
                             style = ForgeTheme.tabular
                         )
                     }
+                    Box(
+                        modifier = Modifier
+                            .weight(0.7f)
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(p.surface)
+                            .border(0.8.dp, p.lineStrong, RoundedCornerShape(8.dp))
+                            .clickable { onOpenKeypad(st, false, 1f) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${st.reps} ${s.common.repsShort}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.ink,
+                            style = ForgeTheme.tabular
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(0.75f)
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(p.surface)
+                            .border(0.8.dp, p.lineStrong, RoundedCornerShape(8.dp))
+                            .clickable { onOpenRpe(st) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val rpeLabel = st.rpe?.let { r ->
+                            if (showRir) "RIR ${String.format("%.1f", RtsRpeEngine.rpeToRir(r))}"
+                            else "@${String.format("%.1f", r)}"
+                        } ?: "—"
+                        Text(rpeLabel, fontSize = 11.sp, color = if (st.rpe != null) p.ink else p.ink3, style = ForgeTheme.tabular)
+                    }
+                    IconButton(onClick = { onDeleteSet(st.id) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = s.common.removeContentDesc, tint = p.danger, modifier = Modifier.size(16.dp))
+                    }
                 }
+            }
+        }
+
+        if (isEditing) {
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = onAddSet, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                Text(s.progress.addSetShortBtn, color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

@@ -12,6 +12,7 @@ import com.example.forge.domain.model.SetType
 import com.example.forge.domain.model.SplitType
 import com.example.forge.domain.model.ThemeMode
 import com.example.forge.domain.model.TrainingGoal
+import com.example.forge.domain.model.UpdateChannel
 import com.example.forge.domain.model.WeightMode
 
 val StringsEn = AppStrings(
@@ -162,7 +163,23 @@ val StringsEn = AppStrings(
         finishWorkoutBtn = "Finish",
         cardioTimeLabel = "Duration (min):",
         searchExerciseHint = "Search exercise...",
-        filterAll = "All"
+        filterAll = "All",
+        addWarmupBtn = "+ Warmup",
+        sessionNotesTitle = "Workout Note",
+        sessionNotesHint = "Energy, readiness, key cues for today...",
+        exerciseNotesDialogTitle = "Exercise Notes",
+        personalCueLabel = "Pinned cheat-sheet (always visible)",
+        personalCueHint = "e.g., seat pin 4, ring-finger grip, 1s pause",
+        sessionNoteLabel = "Note for today's workout",
+        sessionNoteHint = "e.g., shoulder felt tight, plenty in reserve",
+        progressionTargetBadge = { weight, reps, reason ->
+            if (weight.isNotEmpty()) "Target: $weight kg × $reps · $reason" else reason
+        },
+        smartAlternativesHeader = "BEST ALTERNATIVES (SAME MUSCLE)",
+        allExercisesHeader = "ALL EXERCISES",
+        moveUpContentDesc = "Move up",
+        moveDownContentDesc = "Move down",
+        notesContentDesc = "Notes"
     ),
     catalog = CatalogStrings(
         programsTab = { count -> "Programs ($count)" },
@@ -217,7 +234,9 @@ val StringsEn = AppStrings(
         muscleGroupLabel = "Muscle Group:",
         equipmentLabel = "Equipment:",
         weightStepLabel = "Weight Step (kg)",
-        techniqueTipLabel = "Form instructions"
+        techniqueTipLabel = "Form instructions",
+        personalNotesHeader = "MY CHEAT-SHEET (ALWAYS VISIBLE IN GYM)",
+        personalNotesHint = "Seat position, grip width, personal setup cues..."
     ),
     progress = ProgressStrings(
         tabAnalytics = "Analytics",
@@ -275,7 +294,17 @@ val StringsEn = AppStrings(
         measHip = "Hips",
         noValues = "No values",
         newMeasurementTitle = "New Measurement (cm)",
-        measurementLabelHint = "Label (e.g. Morning)"
+        measurementLabelHint = "Label (e.g. Morning)",
+        repeatWorkoutBtn = "Repeat",
+        editHistoryBtn = "Edit",
+        doneEditingBtn = "Done",
+        deleteHistoryBtn = "Delete",
+        deleteSessionConfirmTitle = "Delete workout?",
+        deleteSessionConfirmBody = "This workout will be removed from history and personal records (1RM) will be recalculated.",
+        sessionNoteLabel = "Workout Note",
+        sessionNotePlaceholder = "Add a note to this workout...",
+        exerciseNotePlaceholder = "Exercise note...",
+        addSetShortBtn = "+ Set"
     ),
     tools = ToolsStrings(
         platesTab = { bar -> "Plates $bar kg" },
@@ -309,6 +338,7 @@ val StringsEn = AppStrings(
         autoStartTimer = "Auto-start rest timer",
         vibrateOnRestEnd = "Vibrate when rest ends",
         timerSoundChime = "Rest timer sound chime",
+        keepScreenOnWorkout = "Keep screen awake during workout",
         moduleNutritionTracker = "Module: Nutrition & Steps Journal",
         moduleBodyMeasurements = "Module: Body Measurements & Fat %",
         athleteProfileTitle = "Athlete Profile",
@@ -330,6 +360,7 @@ val StringsEn = AppStrings(
         resetConfirmBody = "All workouts, custom programs, journal entries, and measurements will be cleared to defaults.",
         resetConfirmAction = "Reset",
         newGymTitle = "New Gym Profile",
+        editGymTitle = "Edit Gym Profile",
         defaultGymName = "My Gym",
         gymNameLabel = "Gym Name",
         barKgLabel = "Bar (kg)",
@@ -340,7 +371,7 @@ val StringsEn = AppStrings(
     ),
     info = InfoStrings(
         aboutTitle = "About FORGE",
-        versionTag = "v0.2 BETA",
+        versionTag = "v0.3 BETA",
         aboutDescription = "FORGE is an all-in-one offline assistant for gym and home strength training. Designed to make strength progression, autoregulation, and workout logging fast, precise, and effortless right beside the rack.",
         goalsHeader = "PURPOSE & CAPABILITIES",
         goalBullets = listOf(
@@ -576,6 +607,46 @@ val StringsEn = AppStrings(
         backupRestored = "Backup restored",
         jsonReadError = "Failed to read JSON file",
         dataResetDone = "All data reset to defaults",
-        languageSwitched = { langName -> "Language: $langName" }
+        languageSwitched = { langName -> "Language: $langName" },
+        warmupSetsAdded = { count -> "Added $count warmup sets" },
+        sessionDeleted = "Workout deleted from history",
+        workoutRepeated = "Workout restarted from history",
+        notesSaved = "Notes saved"
+    ),
+    updates = UpdateStrings(
+        sectionTitle = "Updates (GitHub)",
+        currentVersionLabel = { ver -> "Current: v$ver" },
+        autoCheckToggle = "Check on startup",
+        channelLabel = "Release channel:",
+        channelName = { ch ->
+            when (ch) {
+                UpdateChannel.STABLE -> "Stable"
+                UpdateChannel.BETA -> "Beta"
+            }
+        },
+        checkNowBtn = "Check for updates",
+        checkingLabel = "Checking GitHub releases...",
+        upToDateLabel = "You are on the latest version",
+        availableBadge = { ver -> "$ver available" },
+        downloadAndInstallBtn = "Download & Install",
+        dialogTitle = "FORGE Update Available",
+        dialogSubtitle = { current, latest -> "Installed v$current → Latest $latest" },
+        prereleaseBadge = "BETA",
+        stableBadge = "STABLE",
+        changelogHeader = "Release Notes",
+        noChangelogFallback = "No release notes provided on GitHub.",
+        downloadingProgress = { pct, downloadedMb, totalMb ->
+            val pctStr = pct?.let { "$it% · " } ?: ""
+            if (totalMb.isNotEmpty()) "${pctStr}$downloadedMb / $totalMb" else "${pctStr}$downloadedMb"
+        },
+        permissionNeededHint = "Allow FORGE to install unknown apps in Android settings, then tap Install APK.",
+        grantPermissionBtn = "Allow Installation",
+        installApkBtn = "Install APK",
+        laterBtn = "Later",
+        skipVersionBtn = "Skip Version",
+        cancelDownloadBtn = "Cancel Download",
+        openGithubBtn = "View on GitHub",
+        errorPrefix = { msg -> "Update error: $msg" },
+        rateLimitError = "GitHub API rate limit reached. Please try again shortly."
     )
 )

@@ -5,8 +5,8 @@
 <br /><br />
 
 <p>
-  <strong>100% офлайн Android-приложение для учёта силовых тренировок, научной авторегуляции по RPE/RIR,<br />
-  точного расчёта блинов на штанге и контроля прогресса — без подписок, рекламы и доступа в сеть.</strong>
+  <strong>Локальное офлайн-first Android-приложение для учёта силовых тренировок, научной авторегуляции по RPE/RIR,<br />
+  точного расчёта блинов на штанге и контроля прогресса — без подписок, рекламы, аккаунтов и облачных серверов.</strong>
 </p>
 
 <p>
@@ -19,8 +19,8 @@
   <img src="https://img.shields.io/badge/Android-12%2B%20(API%2031%E2%80%9337)-090A0D?style=for-the-badge&logo=android&logoColor=FF5A1F" alt="Android 12+" />
   <img src="https://img.shields.io/badge/Kotlin-2.3.21-090A0D?style=for-the-badge&logo=kotlin&logoColor=FF5A1F" alt="Kotlin 2.3.21" />
   <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-090A0D?style=for-the-badge&logo=jetpackcompose&logoColor=FF5A1F" alt="Jetpack Compose" />
-  <img src="https://img.shields.io/badge/Offline-Zero%20Network-FF5A1F?style=for-the-badge" alt="100% Offline" />
-  <img src="https://img.shields.io/badge/Version-v0.1-1B1E26?style=for-the-badge" alt="Version v0.1" />
+  <img src="https://img.shields.io/badge/Offline--First-100%25%20Local%20Data-FF5A1F?style=for-the-badge" alt="Offline-First" />
+  <img src="https://img.shields.io/badge/Version-v0.3%20BETA-1B1E26?style=for-the-badge" alt="Version v0.3 BETA" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1B1E26?style=for-the-badge" alt="GPL-3.0 License" /></a>
 </p>
 
@@ -41,7 +41,7 @@
 
 **FORGE** создан для работы прямо у стойки со штангой: минимум лишних нажатий, тёмная контрастная палитра без визуального шума, мгновенный отклик интерфейса (с запросом максимальной герцовки дисплея `90 / 120 / 144+ Гц`) и детерминированные инженерные расчёты под капотом.
 
-В манифесте приложения **отсутствует разрешение `INTERNET`** — все тренировки, программы, замеры и настройки хранятся исключительно на устройстве в локальной базе SQLite (`Room`) и `DataStore`.
+Все тренировки, программы, замеры и настройки хранятся **исключительно локально** на устройстве в SQLite (`Room`) и `DataStore` — без аккаунтов, телеметрии и сторонних серверов. Разрешение `INTERNET` используется **только** для опциональной проверки и скачивания свежих APK с GitHub Releases (`Briclyaz/FORGE`), которую можно отключить в настройках.
 
 ---
 
@@ -53,9 +53,9 @@
       <h3>Быстрое логирование в зале</h3>
       <ul>
         <li><strong>Кастомная зал-клавиатура</strong> (<code>GymKeypadBottomSheet</code>) и тактильный отклик для ввода веса и повторов одной рукой.</li>
-        <li><strong>Подсказки с прошлой тренировки</strong> и живой расчёт <code>e1RM</code> прямо в строке подхода.</li>
-        <li><strong>Типы подходов:</strong> Разминка (<code>W</code>), Рабочий, Дроп-сет (<code>D</code>), До отказа (<code>F</code>).</li>
-        <li><strong>Суперсеты и трисеты</strong>, кардио-блоки (время и дистанция), замена упражнения на лету.</li>
+        <li><strong>Подсказки с прошлой тренировки</strong>, автоподстановка целей из <code>ProgressionEngine</code> и живой расчёт <code>e1RM</code>.</li>
+        <li><strong>Типы подходов и разминка в 1 тап:</strong> Разминка (<code>W</code>), Рабочий, Дроп-сет (<code>D</code>), До отказа (<code>F</code>), генерация разминочных подходов и постоянные шпаргалки на упражнения.</li>
+        <li><strong>Умная замена и гибкость в зале:</strong> подбор лучших аналогов на ту же мышцу при занятом тренажёре, смена порядка упражнений на лету, опция «не гасить экран», редактирование и повтор прошлых тренировок.</li>
         <li><strong>6 режимов учёта веса:</strong> общий вес штанги, вес одной гантели (<code>×2</code> в тоннаже), односторонние, свой вес + доп., блок/стек, кардио.</li>
         <li><strong>Автофиксация рекордов 1RM PR</strong> в итоговой сводке тренировки.</li>
       </ul>

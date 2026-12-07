@@ -19,6 +19,7 @@ import com.example.forge.domain.model.SetType
 import com.example.forge.domain.model.SplitType
 import com.example.forge.domain.model.ThemeMode
 import com.example.forge.domain.model.TrainingGoal
+import com.example.forge.domain.model.UpdateChannel
 import com.example.forge.domain.model.WeightMode
 
 /**
@@ -44,7 +45,8 @@ data class AppStrings(
     val enums: EnumStrings,
     val planGen: PlanGenStrings,
     val export: ExportStrings,
-    val toast: ToastStrings
+    val toast: ToastStrings,
+    val updates: UpdateStrings
 ) {
     fun exerciseName(ex: ExerciseEntity): String =
         ExerciseCatalogI18n.exerciseName(ex, language)
@@ -250,7 +252,21 @@ data class WorkoutStrings(
     val finishWorkoutBtn: String,
     val cardioTimeLabel: String,
     val searchExerciseHint: String,
-    val filterAll: String
+    val filterAll: String,
+    val addWarmupBtn: String,
+    val sessionNotesTitle: String,
+    val sessionNotesHint: String,
+    val exerciseNotesDialogTitle: String,
+    val personalCueLabel: String,
+    val personalCueHint: String,
+    val sessionNoteLabel: String,
+    val sessionNoteHint: String,
+    val progressionTargetBadge: (weight: String, reps: Int, reason: String) -> String,
+    val smartAlternativesHeader: String,
+    val allExercisesHeader: String,
+    val moveUpContentDesc: String,
+    val moveDownContentDesc: String,
+    val notesContentDesc: String
 )
 
 data class CatalogStrings(
@@ -306,7 +322,9 @@ data class CatalogStrings(
     val muscleGroupLabel: String,
     val equipmentLabel: String,
     val weightStepLabel: String,
-    val techniqueTipLabel: String
+    val techniqueTipLabel: String,
+    val personalNotesHeader: String,
+    val personalNotesHint: String
 )
 
 data class ProgressStrings(
@@ -365,7 +383,17 @@ data class ProgressStrings(
     val measHip: String,
     val noValues: String,
     val newMeasurementTitle: String,
-    val measurementLabelHint: String
+    val measurementLabelHint: String,
+    val repeatWorkoutBtn: String,
+    val editHistoryBtn: String,
+    val doneEditingBtn: String,
+    val deleteHistoryBtn: String,
+    val deleteSessionConfirmTitle: String,
+    val deleteSessionConfirmBody: String,
+    val sessionNoteLabel: String,
+    val sessionNotePlaceholder: String,
+    val exerciseNotePlaceholder: String,
+    val addSetShortBtn: String
 )
 
 data class ToolsStrings(
@@ -401,6 +429,7 @@ data class SettingsStrings(
     val autoStartTimer: String,
     val vibrateOnRestEnd: String,
     val timerSoundChime: String,
+    val keepScreenOnWorkout: String,
     val moduleNutritionTracker: String,
     val moduleBodyMeasurements: String,
     val athleteProfileTitle: String,
@@ -422,6 +451,7 @@ data class SettingsStrings(
     val resetConfirmBody: String,
     val resetConfirmAction: String,
     val newGymTitle: String,
+    val editGymTitle: String,
     val defaultGymName: String,
     val gymNameLabel: String,
     val barKgLabel: String,
@@ -563,5 +593,38 @@ data class ToastStrings(
     val backupRestored: String,
     val jsonReadError: String,
     val dataResetDone: String,
-    val languageSwitched: (String) -> String
+    val languageSwitched: (String) -> String,
+    val warmupSetsAdded: (Int) -> String,
+    val sessionDeleted: String,
+    val workoutRepeated: String,
+    val notesSaved: String
+)
+
+data class UpdateStrings(
+    val sectionTitle: String,
+    val currentVersionLabel: (String) -> String,
+    val autoCheckToggle: String,
+    val channelLabel: String,
+    val channelName: (UpdateChannel) -> String,
+    val checkNowBtn: String,
+    val checkingLabel: String,
+    val upToDateLabel: String,
+    val availableBadge: (String) -> String,
+    val downloadAndInstallBtn: String,
+    val dialogTitle: String,
+    val dialogSubtitle: (current: String, latest: String) -> String,
+    val prereleaseBadge: String,
+    val stableBadge: String,
+    val changelogHeader: String,
+    val noChangelogFallback: String,
+    val downloadingProgress: (pct: Int?, downloadedMb: String, totalMb: String) -> String,
+    val permissionNeededHint: String,
+    val grantPermissionBtn: String,
+    val installApkBtn: String,
+    val laterBtn: String,
+    val skipVersionBtn: String,
+    val cancelDownloadBtn: String,
+    val openGithubBtn: String,
+    val errorPrefix: (String) -> String,
+    val rateLimitError: String
 )
