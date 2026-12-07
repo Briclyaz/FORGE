@@ -10,6 +10,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 class VersionComparatorTest {
 
@@ -145,5 +148,60 @@ class VersionComparatorTest {
             apks.first().browserDownloadUrl
         )
         assertTrue("Expected ~12.1 MB size parsed from HTML", apks.first().size in 12_000_000L..13_000_000L)
+    }
+
+    @Test
+    fun manifestDeclaresValidFileProviderMetadataAndUpdatePaths() {
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val manifestFile = File("src/main/AndroidManifest.xml").takeIf { it.exists() }
+            ?: File("app/src/main/AndroidManifest.xml")
+        assertTrue("AndroidManifest.xml not found at ${manifestFile.absolutePath}", manifestFile.exists())
+
+        val dbf = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val manifestDoc = dbf.newDocumentBuilder().parse(manifestFile)
+        val providers = manifestDoc.getElementsByTagName("provider")
+        var fileProviderElement: Element? = null
+        for (i in 0 until providers.length) {
+            val el = providers.item(i) as? Element ?: continue
+            if (el.getAttributeNS(androidNs, "name") == "androidx.core.content.FileProvider") {
+                fileProviderElement = el
+                break
+            }
+        }
+        assertNotNull("androidx.core.content.FileProvider must be declared in AndroidManifest.xml", fileProviderElement)
+        val provider = fileProviderElement!!
+        assertEquals("\${applicationId}.fileprovider", provider.getAttributeNS(androidNs, "authorities"))
+        assertEquals("false", provider.getAttributeNS(androidNs, "exported"))
+        assertEquals("true", provider.getAttributeNS(androidNs, "grantUriPermissions"))
+
+        val metaNodes = provider.getElementsByTagName("meta-data")
+        var pathsMeta: Element? = null
+        for (i in 0 until metaNodes.length) {
+            val meta = metaNodes.item(i) as? Element ?: continue
+            if (meta.getAttributeNS(androidNs, "name") == "android.support.FILE_PROVIDER_PATHS") {
+                pathsMeta = meta
+                break
+            }
+        }
+        assertNotNull(
+            "FileProvider must declare <meta-data android:name=\"android.support.FILE_PROVIDER_PATHS\">",
+            pathsMeta
+        )
+        assertEquals("@xml/file_paths", pathsMeta!!.getAttributeNS(androidNs, "resource"))
+
+        val pathsFile = File("src/main/res/xml/file_paths.xml").takeIf { it.exists() }
+            ?: File("app/src/main/res/xml/file_paths.xml")
+        assertTrue("file_paths.xml not found at ${pathsFile.absolutePath}", pathsFile.exists())
+
+        val pathsDoc = dbf.newDocumentBuilder().parse(pathsFile)
+        val cachePaths = pathsDoc.getElementsByTagName("cache-path")
+        val declaredPaths = buildSet {
+            for (i in 0 until cachePaths.length) {
+                val item = cachePaths.item(i) as? Element ?: continue
+                add(item.getAttribute("path"))
+            }
+        }
+        assertTrue("file_paths.xml must expose cache-path updates/", "updates/" in declaredPaths)
+        assertTrue("file_paths.xml must expose cache-path shares/", "shares/" in declaredPaths)
     }
 }

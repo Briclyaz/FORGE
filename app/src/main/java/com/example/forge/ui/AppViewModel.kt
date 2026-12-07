@@ -1234,13 +1234,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun tryInstallReadyApk() {
         val current = _updateState.value as? UpdateUiState.ReadyToInstall ?: return
+        if (!current.apkFile.exists()) {
+            startUpdateDownload(current.release)
+            return
+        }
         val canInstall = GitHubUpdateManager.canInstallPackages(app)
         if (canInstall) {
             _updateState.value = current.copy(needsPermission = false)
-            GitHubUpdateManager.launchApkInstaller(app, current.apkFile)
+            launchApkInstallerSafely(current.apkFile)
         } else {
             _updateState.value = current.copy(needsPermission = true)
-            app.startActivity(GitHubUpdateManager.buildInstallSettingsIntent(app))
+            try {
+                GitHubUpdateManager.openInstallSettings(app)
+            } catch (t: Throwable) {
+                val msg = t.message ?: t::class.java.simpleName
+                _updateState.value = UpdateUiState.Error(msg)
+                emitToast(s().updates.errorPrefix(msg))
+            }
         }
     }
 
@@ -1248,13 +1258,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val current = _updateState.value
         if (current is UpdateUiState.ReadyToInstall) {
             if (current.needsPermission && GitHubUpdateManager.canInstallPackages(app)) {
-                _updateState.value = current.copy(needsPermission = false)
-                GitHubUpdateManager.launchApkInstaller(app, current.apkFile)
+                if (!current.apkFile.exists()) {
+                    startUpdateDownload(current.release)
+                } else {
+                    _updateState.value = current.copy(needsPermission = false)
+                    launchApkInstallerSafely(current.apkFile)
+                }
             }
             return
         }
         if (!startupCheckCompleted && current is UpdateUiState.Idle && preferences.value.autoCheckUpdates) {
             launchStartupUpdateCheck()
+        }
+    }
+
+    private fun launchApkInstallerSafely(apkFile: File) {
+        try {
+            GitHubUpdateManager.launchApkInstaller(app, apkFile)
+        } catch (t: Throwable) {
+            val msg = t.message ?: t::class.java.simpleName
+            _updateState.value = UpdateUiState.Error(msg)
+            emitToast(s().updates.errorPrefix(msg))
         }
     }
 }

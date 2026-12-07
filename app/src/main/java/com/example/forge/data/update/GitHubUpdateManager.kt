@@ -1,5 +1,7 @@
 package com.example.forge.data.update
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -81,6 +83,7 @@ object GitHubUpdateManager {
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 15_000
     private const val MAX_REDIRECTS = 5
+    private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -483,6 +486,18 @@ object GitHubUpdateManager {
             Uri.parse("package:${context.packageName}")
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
+    fun openInstallSettings(context: Context) {
+        try {
+            context.startActivity(buildInstallSettingsIntent(context))
+        } catch (_: ActivityNotFoundException) {
+            val fallback = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(fallback)
+        }
+    }
+
     fun launchApkInstaller(context: Context, apkFile: File): Boolean {
         if (!apkFile.exists() || !canInstallPackages(context)) return false
         val uri = FileProvider.getUriForFile(
@@ -491,7 +506,8 @@ object GitHubUpdateManager {
             apkFile
         )
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
+            setDataAndType(uri, APK_MIME_TYPE)
+            clipData = ClipData(apkFile.name, arrayOf(APK_MIME_TYPE), ClipData.Item(uri))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

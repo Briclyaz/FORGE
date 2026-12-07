@@ -87,5 +87,6 @@ jobs:
           name: "FORGE ${{ steps.meta.outputs.tag }}"
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           body_path: docs/RELEASE_NOTES.md
+          overwrite_files: true
           files: |
             ${{ steps.meta.outputs.apk_path }}
