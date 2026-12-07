@@ -57,6 +57,7 @@ import com.example.forge.service.RestTimerState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -163,7 +164,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
-    private var hasCheckedUpdatesOnStartup = false
+    private var startupCheckCompleted = false
+    private var startupCheckJob: Job? = null
     private var updateJob: Job? = null
 
     fun openPlanWizard() { _showPlanWizard.value = true }
@@ -179,19 +181,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ExerciseTimerController.configureFeedback(p.soundEnabled, p.hapticsEnabled)
             }
         }
-        viewModelScope.launch {
-            if (!hasCheckedUpdatesOnStartup) {
-                hasCheckedUpdatesOnStartup = true
-                val initialPrefs = repo.prefs.preferencesFlow.first()
-                if (initialPrefs.autoCheckUpdates) {
-                    performUpdateCheck(
-                        channel = initialPrefs.updateChannel,
-                        skippedTag = initialPrefs.skippedUpdateTag,
-                        manual = false
-                    )
-                }
-            }
-        }
+        launchStartupUpdateCheck()
         viewModelScope.launch {
             combine(activeSession, completedSessions) { active, _ ->
                 active?.exercises?.map { it.exercise.id }.orEmpty()
@@ -964,16 +954,50 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== GITHUB APK UPDATES ====================
 
+    private fun launchStartupUpdateCheck() {
+        if (startupCheckCompleted || startupCheckJob?.isActive == true) return
+        startupCheckJob = viewModelScope.launch {
+            val initialPrefs = repo.prefs.preferencesFlow.first()
+            if (!initialPrefs.autoCheckUpdates) {
+                startupCheckCompleted = true
+                return@launch
+            }
+            val succeeded = performUpdateCheck(
+                channel = initialPrefs.updateChannel,
+                skippedTag = initialPrefs.skippedUpdateTag,
+                manual = false
+            )
+            if (succeeded) {
+                startupCheckCompleted = true
+                return@launch
+            }
+            // Retry once if cold-start network/DNS was still waking up
+            delay(3_000L)
+            val retryPrefs = preferences.value
+            if (retryPrefs.autoCheckUpdates && _updateState.value is UpdateUiState.Idle) {
+                val retryOk = performUpdateCheck(
+                    channel = retryPrefs.updateChannel,
+                    skippedTag = retryPrefs.skippedUpdateTag,
+                    manual = false
+                )
+                if (retryOk) {
+                    startupCheckCompleted = true
+                }
+            }
+        }
+    }
+
     fun checkForUpdates(manual: Boolean = true) {
         val current = _updateState.value
         if (current is UpdateUiState.Checking || current is UpdateUiState.Downloading) return
         viewModelScope.launch {
             val prefsNow = preferences.value
-            performUpdateCheck(
+            val ok = performUpdateCheck(
                 channel = prefsNow.updateChannel,
                 skippedTag = if (manual) "" else prefsNow.skippedUpdateTag,
                 manual = manual
             )
+            if (ok) startupCheckCompleted = true
         }
     }
 
@@ -981,11 +1005,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         channel: UpdateChannel,
         skippedTag: String,
         manual: Boolean
-    ) {
+    ): Boolean {
         if (manual) {
             _updateState.value = UpdateUiState.Checking
         }
-        when (val result = GitHubUpdateManager.checkForUpdate(channel, BuildConfig.VERSION_NAME)) {
+        return when (val result = GitHubUpdateManager.checkForUpdate(channel, BuildConfig.VERSION_NAME)) {
             is UpdateCheckResult.UpdateAvailable -> {
                 val release = result.release
                 if (!manual && skippedTag.isNotBlank() && release.tagName.equals(skippedTag, ignoreCase = true)) {
@@ -993,12 +1017,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _updateState.value = UpdateUiState.Available(release = release, showPrompt = true)
                 }
+                true
             }
             is UpdateCheckResult.UpToDate -> {
                 _updateState.value = if (manual) UpdateUiState.UpToDate else UpdateUiState.Idle
                 if (manual) {
                     emitToast(s().updates.upToDateLabel)
                 }
+                true
             }
             is UpdateCheckResult.Error -> {
                 if (manual) {
@@ -1008,6 +1034,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _updateState.value = UpdateUiState.Idle
                 }
+                false
             }
         }
     }
@@ -1094,10 +1121,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppResumed() {
-        val current = _updateState.value as? UpdateUiState.ReadyToInstall ?: return
-        if (current.needsPermission && GitHubUpdateManager.canInstallPackages(app)) {
-            _updateState.value = current.copy(needsPermission = false)
-            GitHubUpdateManager.launchApkInstaller(app, current.apkFile)
+        val current = _updateState.value
+        if (current is UpdateUiState.ReadyToInstall) {
+            if (current.needsPermission && GitHubUpdateManager.canInstallPackages(app)) {
+                _updateState.value = current.copy(needsPermission = false)
+                GitHubUpdateManager.launchApkInstaller(app, current.apkFile)
+            }
+            return
+        }
+        if (!startupCheckCompleted && current is UpdateUiState.Idle && preferences.value.autoCheckUpdates) {
+            launchStartupUpdateCheck()
         }
     }
 }

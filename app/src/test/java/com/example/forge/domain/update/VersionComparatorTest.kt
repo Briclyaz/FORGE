@@ -128,9 +128,14 @@ class VersionComparatorTest {
         assertFalse(stableRanked.first().second)
 
         val assetsHtml = """
-            <a href="/Briclyaz/FORGE/releases/download/v0.4.2-beta/FORGE-v0.4.2-beta.apk" rel="nofollow">
-              <span>FORGE-v0.4.2-beta.apk</span>
-            </a>
+            <ul>
+              <li class="Box-row">
+                <a href="/Briclyaz/FORGE/releases/download/v0.4.2-beta/FORGE-v0.4.2-beta.apk" rel="nofollow">
+                  <span>FORGE-v0.4.2-beta.apk</span>
+                </a>
+                <span>12.1 MB</span>
+              </li>
+            </ul>
         """.trimIndent()
         val apks = GitHubUpdateManager.parseExpandedAssetsApks(assetsHtml)
         assertEquals(1, apks.size)
@@ -139,5 +144,6 @@ class VersionComparatorTest {
             "https://github.com/Briclyaz/FORGE/releases/download/v0.4.2-beta/FORGE-v0.4.2-beta.apk",
             apks.first().browserDownloadUrl
         )
+        assertTrue("Expected ~12.1 MB size parsed from HTML", apks.first().size in 12_000_000L..13_000_000L)
     }
 }

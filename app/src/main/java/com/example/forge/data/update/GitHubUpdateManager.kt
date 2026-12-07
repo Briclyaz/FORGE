@@ -90,6 +90,8 @@ object GitHubUpdateManager {
     private val LINK_HREF_REGEX = Regex("""<link[^>]*href="([^"]+/releases/tag/[^"]+)"[^>]*>""", RegexOption.IGNORE_CASE)
     private val CONTENT_REGEX = Regex("<content[^>]*>(.*?)</content>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
     private val APK_HREF_REGEX = Regex("""href="(/$REPO_OWNER/$REPO_NAME/releases/download/[^"'\s]+\.apk)"""", RegexOption.IGNORE_CASE)
+    private val ASSET_ROW_REGEX = Regex("<li[^>]*>(.*?)</li>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val HUMAN_SIZE_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(GB|MB|KB|Bytes?)\b""", RegexOption.IGNORE_CASE)
 
     /**
      * Primary path uses github.com/releases.atom + github.com/releases/expanded_assets/<tag>:
@@ -173,7 +175,6 @@ object GitHubUpdateManager {
             val assetsHtml = fetchText(assetsUrl, currentVersionName) ?: continue
             val apkAssets = parseExpandedAssetsApks(assetsHtml)
             val chosen = pickApkAsset(apkAssets) ?: continue
-            val sizeBytes = probeContentLength(chosen.browserDownloadUrl, currentVersionName)
 
             val cleanTag = entry.tagName.trim()
             val display = if (cleanTag.startsWith("v", ignoreCase = true)) cleanTag else "v$cleanTag"
@@ -188,7 +189,7 @@ object GitHubUpdateManager {
                     htmlUrl = entry.htmlUrl,
                     apkName = chosen.name,
                     apkUrl = chosen.browserDownloadUrl,
-                    apkSizeBytes = sizeBytes
+                    apkSizeBytes = chosen.size
                 )
             )
         }
@@ -201,6 +202,7 @@ object GitHubUpdateManager {
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             useCaches = false
+            setRequestProperty("Accept", "application/atom+xml, application/xml, text/html, */*")
             setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("User-Agent", "FORGE-Android/$currentVersionName")
         }
@@ -210,33 +212,6 @@ object GitHubUpdateManager {
         } finally {
             conn.disconnect()
         }
-    }
-
-    private fun probeContentLength(initialUrl: String, currentVersionName: String): Long {
-        return runCatching {
-            var currentUrl = initialUrl
-            repeat(MAX_REDIRECTS) {
-                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "HEAD"
-                    instanceFollowRedirects = false
-                    connectTimeout = 6_000
-                    readTimeout = 6_000
-                    setRequestProperty("User-Agent", "FORGE-Android/$currentVersionName")
-                }
-                val code = conn.responseCode
-                if (code in listOf(301, 302, 303, 307, 308)) {
-                    val loc = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    if (loc.isNullOrBlank()) return@runCatching 0L
-                    currentUrl = URL(URL(currentUrl), loc).toString()
-                } else {
-                    val len = conn.contentLengthLong.coerceAtLeast(0L)
-                    conn.disconnect()
-                    return@runCatching len
-                }
-            }
-            0L
-        }.getOrDefault(0L)
     }
 
     internal fun parseAtomReleases(atomXml: String): List<AtomReleaseEntry> {
@@ -283,19 +258,40 @@ object GitHubUpdateManager {
     }
 
     internal fun parseExpandedAssetsApks(html: String): List<GitHubAssetDto> {
-        return APK_HREF_REGEX.findAll(html)
+        val sizeByPath = linkedMapOf<String, Long>()
+        for (rowMatch in ASSET_ROW_REGEX.findAll(html)) {
+            val row = rowMatch.groupValues[1]
+            val hrefMatch = APK_HREF_REGEX.find(row) ?: continue
+            val relPath = hrefMatch.groupValues[1]
+            val sizeBytes = parseHumanSizeBytes(row)
+            sizeByPath[relPath] = sizeBytes
+        }
+
+        val paths = APK_HREF_REGEX.findAll(html)
             .map { it.groupValues[1] }
             .distinct()
-            .map { relPath ->
-                val rawName = relPath.substringAfterLast('/')
-                val fileName = runCatching { URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
-                GitHubAssetDto(
-                    name = fileName,
-                    browserDownloadUrl = "$GITHUB_BASE$relPath",
-                    size = 0L
-                )
-            }
             .toList()
+
+        return paths.map { relPath ->
+            val rawName = relPath.substringAfterLast('/')
+            val fileName = runCatching { URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
+            GitHubAssetDto(
+                name = fileName,
+                browserDownloadUrl = "$GITHUB_BASE$relPath",
+                size = sizeByPath[relPath] ?: 0L
+            )
+        }
+    }
+
+    private fun parseHumanSizeBytes(snippet: String): Long {
+        val m = HUMAN_SIZE_REGEX.find(snippet) ?: return 0L
+        val num = m.groupValues[1].toDoubleOrNull() ?: return 0L
+        return when (m.groupValues[2].uppercase()) {
+            "GB" -> (num * 1024 * 1024 * 1024).toLong()
+            "MB" -> (num * 1024 * 1024).toLong()
+            "KB" -> (num * 1024).toLong()
+            else -> num.toLong()
+        }
     }
 
     internal fun htmlToPlainText(html: String): String {
@@ -406,7 +402,8 @@ object GitHubUpdateManager {
                 throw IllegalStateException("Download failed with HTTP $code")
             }
 
-            val contentLength = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
+            val exactServerLength = conn.contentLengthLong.takeIf { it > 0L } ?: 0L
+            val displayTotalLength = if (exactServerLength > 0L) exactServerLength else release.apkSizeBytes
             var downloaded = 0L
             var lastReportedAt = 0L
 
@@ -423,22 +420,22 @@ object GitHubUpdateManager {
                         val now = System.currentTimeMillis()
                         if (now - lastReportedAt >= 80L) {
                             lastReportedAt = now
-                            val fraction = if (contentLength > 0L) {
-                                (downloaded.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
+                            val fraction = if (displayTotalLength > 0L) {
+                                (downloaded.toFloat() / displayTotalLength.toFloat()).coerceIn(0f, 1f)
                             } else null
-                            onProgress(fraction, downloaded, contentLength)
+                            onProgress(fraction, downloaded, displayTotalLength)
                         }
                     }
                     output.flush()
                 }
             }
 
-            if (downloaded <= 0L || (contentLength > 0L && downloaded != contentLength)) {
+            if (downloaded <= 0L || (exactServerLength > 0L && downloaded != exactServerLength)) {
                 partFile.delete()
-                throw IllegalStateException("Downloaded APK size mismatch ($downloaded / $contentLength)")
+                throw IllegalStateException("Downloaded APK size mismatch ($downloaded / $exactServerLength)")
             }
 
-            onProgress(1f, downloaded, contentLength.coerceAtLeast(downloaded))
+            onProgress(1f, downloaded, displayTotalLength.coerceAtLeast(downloaded))
             if (targetFile.exists()) targetFile.delete()
             if (!partFile.renameTo(targetFile)) {
                 partFile.copyTo(targetFile, overwrite = true)

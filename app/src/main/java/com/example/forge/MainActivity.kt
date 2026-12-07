@@ -445,7 +445,7 @@ private fun ForgeRoot(vm: AppViewModel) {
             )
 
             val shouldShowUpdateDialog = !showSplash && (
-                (prefs.onboardingCompleted && !showPlanWizard) ||
+                !showPlanWizard ||
                     updateState is UpdateUiState.Downloading ||
                     updateState is UpdateUiState.ReadyToInstall
                 )

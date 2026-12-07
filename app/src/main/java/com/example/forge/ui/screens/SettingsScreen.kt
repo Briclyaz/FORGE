@@ -484,11 +484,12 @@ private fun SettingsMainPane(
                             text = u.availableBadge(st.release.displayVersion),
                             fontSize = 12.sp,
                             color = p.accent,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { vm.openUpdatePrompt(st.release) }
                         )
                         Spacer(Modifier.height(8.dp))
                         Button(
-                            onClick = { vm.openUpdatePrompt(st.release) },
+                            onClick = { vm.startUpdateDownload(st.release) },
                             modifier = Modifier.fillMaxWidth().height(42.dp),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)

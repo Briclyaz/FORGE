@@ -380,7 +380,7 @@ val StringsEn = AppStrings(
     ),
     info = InfoStrings(
         aboutTitle = "About FORGE",
-        versionTag = "v0.5 BETA",
+        versionTag = "v0.5.1 BETA",
         aboutDescription = "FORGE is an all-in-one offline assistant for gym and home strength training. Designed to make strength progression, autoregulation, and workout logging fast, precise, and effortless right beside the rack.",
         goalsHeader = "PURPOSE & CAPABILITIES",
         goalBullets = listOf(
