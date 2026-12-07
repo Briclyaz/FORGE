@@ -76,6 +76,7 @@ import com.example.forge.domain.model.Gender
 import com.example.forge.domain.model.IntensityMetric
 import com.example.forge.domain.model.ThemeMode
 import com.example.forge.domain.model.UpdateChannel
+import com.example.forge.domain.model.WeightUnit
 import com.example.forge.ui.AppViewModel
 import com.example.forge.ui.UpdateUiState
 import com.example.forge.ui.components.ForgeCard
@@ -232,6 +233,17 @@ private fun SettingsMainPane(
                 }
 
                 Spacer(Modifier.height(10.dp))
+                Text(s.settings.weightUnitLabel, fontSize = 11.sp, color = p.ink3)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WeightUnit.entries.forEach { unit ->
+                        FilterChipBox(s.coaching.weightUnitName(unit), prefs.weightUnit == unit) {
+                            vm.setWeightUnit(unit)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
                 ToggleSettingRow(s.settings.autoStartTimer, prefs.autoStartRestTimer) { v ->
                     vm.updatePreferences { it.copy(autoStartRestTimer = v) }
                 }
@@ -243,6 +255,9 @@ private fun SettingsMainPane(
                 }
                 ToggleSettingRow(s.settings.keepScreenOnWorkout, prefs.keepScreenOnDuringWorkout) { v ->
                     vm.updatePreferences { it.copy(keepScreenOnDuringWorkout = v) }
+                }
+                ToggleSettingRow(s.settings.enableReadinessCheckIn, prefs.enableReadinessCheckIn) { v ->
+                    vm.updatePreferences { it.copy(enableReadinessCheckIn = v) }
                 }
                 ToggleSettingRow(s.settings.moduleNutritionTracker, prefs.enableNutritionTracker) { v ->
                     vm.updatePreferences { it.copy(enableNutritionTracker = v) }

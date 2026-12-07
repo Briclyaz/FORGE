@@ -5,10 +5,15 @@ import com.example.forge.data.local.entity.GymProfileEntity
 import com.example.forge.data.local.entity.ProgramDayEntity
 import com.example.forge.data.local.entity.ProgramEntity
 import com.example.forge.domain.math.AutoregulationAction
+import com.example.forge.domain.math.ImbalanceKind
+import com.example.forge.domain.math.ImbalanceStatus
 import com.example.forge.domain.math.PlateLoadResult
 import com.example.forge.domain.math.ProgressionRecommendation
+import com.example.forge.domain.math.ReadinessTier
+import com.example.forge.domain.math.VolumeZone
 import com.example.forge.domain.model.AccentOption
 import com.example.forge.domain.model.EquipmentType
+import com.example.forge.domain.model.ExerciseTimerMode
 import com.example.forge.domain.model.ExperienceLevel
 import com.example.forge.domain.model.Gender
 import com.example.forge.domain.model.GymEquipmentAccess
@@ -21,6 +26,7 @@ import com.example.forge.domain.model.ThemeMode
 import com.example.forge.domain.model.TrainingGoal
 import com.example.forge.domain.model.UpdateChannel
 import com.example.forge.domain.model.WeightMode
+import com.example.forge.domain.model.WeightUnit
 
 /**
  * Strongly-typed localization contract for FORGE.
@@ -46,7 +52,8 @@ data class AppStrings(
     val planGen: PlanGenStrings,
     val export: ExportStrings,
     val toast: ToastStrings,
-    val updates: UpdateStrings
+    val updates: UpdateStrings,
+    val coaching: CoachingStrings
 ) {
     fun exerciseName(ex: ExerciseEntity): String =
         ExerciseCatalogI18n.exerciseName(ex, language)
@@ -99,6 +106,11 @@ data class AppStrings(
         AutoregulationAction.DECREASE -> rpe.autoDecrease
         AutoregulationAction.INCREASE -> rpe.autoIncrease
         AutoregulationAction.ON_TARGET -> rpe.autoOnTarget
+    }
+
+    fun weightUnitShort(unit: WeightUnit): String = when (unit) {
+        WeightUnit.KG -> common.kg
+        WeightUnit.LB -> coaching.lbShort
     }
 }
 
@@ -399,6 +411,7 @@ data class ProgressStrings(
 data class ToolsStrings(
     val platesTab: (String) -> String,
     val rpeTab: String,
+    val timersTab: String,
     val modeTargetToPlates: String,
     val modeManualLoad: String,
     val totalBarWeightLabel: String,
@@ -426,10 +439,12 @@ data class SettingsStrings(
     val accentColorLabel: String,
     val trainingModulesTitle: String,
     val intensityScaleLabel: String,
+    val weightUnitLabel: String,
     val autoStartTimer: String,
     val vibrateOnRestEnd: String,
     val timerSoundChime: String,
     val keepScreenOnWorkout: String,
+    val enableReadinessCheckIn: String,
     val moduleNutritionTracker: String,
     val moduleBodyMeasurements: String,
     val athleteProfileTitle: String,
@@ -627,4 +642,53 @@ data class UpdateStrings(
     val openGithubBtn: String,
     val errorPrefix: (String) -> String,
     val rateLimitError: String
+)
+
+data class CoachingStrings(
+    val lbShort: String,
+    val weightUnitName: (WeightUnit) -> String,
+    val heatmapTitle: String,
+    val heatmapModeRecovery: String,
+    val heatmapModeVolume: String,
+    val recoveryFresh: String,
+    val recoveryRecovering: String,
+    val recoveryFatigued: String,
+    val volumeZoneLabel: (VolumeZone) -> String,
+    val muscleDetailRecoveryLine: (pct: Int, hoursAgo: Int?) -> String,
+    val muscleDetailVolumeLine: (sets: String, mev: Int, mavHigh: Int, mrv: Int) -> String,
+    val imbalanceCardTitle: String,
+    val imbalancePairLabels: (ImbalanceKind) -> Pair<String, String>,
+    val imbalanceAdvice: (ImbalanceKind, ImbalanceStatus) -> String,
+    val mesocycleProgressLine: (week: Int, totalWeeks: Int, doneDays: Int, totalDays: Int) -> String,
+    val dayCompletedBadge: String,
+    val deloadBadge: String,
+    val deloadToggleLabel: String,
+    val deloadToggleHint: String,
+    val deloadRecommendedBanner: String,
+    val deloadScheduleLabel: String,
+    val deloadScheduleManual: String,
+    val deloadScheduleEveryNWeeks: (Int) -> String,
+    val readinessDialogTitle: String,
+    val readinessSleepLabel: String,
+    val readinessEnergyLabel: String,
+    val readinessRecoveryLabel: String,
+    val readinessTierSummary: (ReadinessTier, Int) -> String,
+    val readinessStartPlannedBtn: String,
+    val readinessStartLightBtn: String,
+    val readinessStartDeloadBtn: String,
+    val readinessSkipBtn: String,
+    val readinessBadgeShort: (Int) -> String,
+    val exerciseTimerTitle: String,
+    val exerciseTimerModeName: (ExerciseTimerMode) -> String,
+    val timerPhaseWork: String,
+    val timerPhaseRest: String,
+    val timerPhaseDone: String,
+    val timerRoundLine: (cur: Int, total: Int) -> String,
+    val timerAmrapRounds: (Int) -> String,
+    val timerWorkSecLabel: String,
+    val timerRestSecLabel: String,
+    val timerRoundsLabel: String,
+    val timerDurationSecLabel: String,
+    val timerAddRoundBtn: String,
+    val exerciseTimerContentDesc: String
 )

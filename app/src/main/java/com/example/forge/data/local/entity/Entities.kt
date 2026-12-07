@@ -62,6 +62,7 @@ data class ProgramEntity(
     val splitType: SplitType = SplitType.CUSTOM,
     val isActive: Boolean = false,
     val isBuiltIn: Boolean = false,
+    val deloadEveryWeeks: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -133,7 +134,9 @@ data class WorkoutSessionEntity(
     val finishedAt: Long? = null,
     val isCompleted: Boolean = false,
     val gymProfileId: String? = null,
-    val notes: String = ""
+    val notes: String = "",
+    val readinessScore: Int? = null,
+    val isDeload: Boolean = false
 )
 
 @Serializable

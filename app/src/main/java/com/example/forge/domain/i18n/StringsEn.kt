@@ -1,7 +1,12 @@
 package com.example.forge.domain.i18n
 
+import com.example.forge.domain.math.ImbalanceKind
+import com.example.forge.domain.math.ImbalanceStatus
+import com.example.forge.domain.math.ReadinessTier
+import com.example.forge.domain.math.VolumeZone
 import com.example.forge.domain.model.AccentOption
 import com.example.forge.domain.model.EquipmentType
+import com.example.forge.domain.model.ExerciseTimerMode
 import com.example.forge.domain.model.ExperienceLevel
 import com.example.forge.domain.model.Gender
 import com.example.forge.domain.model.GymEquipmentAccess
@@ -14,6 +19,7 @@ import com.example.forge.domain.model.ThemeMode
 import com.example.forge.domain.model.TrainingGoal
 import com.example.forge.domain.model.UpdateChannel
 import com.example.forge.domain.model.WeightMode
+import com.example.forge.domain.model.WeightUnit
 
 val StringsEn = AppStrings(
     language = AppLanguage.EN,
@@ -307,8 +313,9 @@ val StringsEn = AppStrings(
         addSetShortBtn = "+ Set"
     ),
     tools = ToolsStrings(
-        platesTab = { bar -> "Plates $bar kg" },
+        platesTab = { bar -> "Plates $bar" },
         rpeTab = "RPE / 1RM",
+        timersTab = "Timers",
         modeTargetToPlates = "Target → Plates",
         modeManualLoad = "Load Manually",
         totalBarWeightLabel = "Total Barbell Weight",
@@ -335,10 +342,12 @@ val StringsEn = AppStrings(
         accentColorLabel = "Accent Color:",
         trainingModulesTitle = "Training & Modules",
         intensityScaleLabel = "Intensity Scale:",
+        weightUnitLabel = "Weight Units:",
         autoStartTimer = "Auto-start rest timer",
         vibrateOnRestEnd = "Vibrate when rest ends",
         timerSoundChime = "Rest timer sound chime",
         keepScreenOnWorkout = "Keep screen awake during workout",
+        enableReadinessCheckIn = "Pre-workout readiness check-in",
         moduleNutritionTracker = "Module: Nutrition & Steps Journal",
         moduleBodyMeasurements = "Module: Body Measurements & Fat %",
         athleteProfileTitle = "Athlete Profile",
@@ -371,7 +380,7 @@ val StringsEn = AppStrings(
     ),
     info = InfoStrings(
         aboutTitle = "About FORGE",
-        versionTag = "v0.3 BETA",
+        versionTag = "v0.4 BETA",
         aboutDescription = "FORGE is an all-in-one offline assistant for gym and home strength training. Designed to make strength progression, autoregulation, and workout logging fast, precise, and effortless right beside the rack.",
         goalsHeader = "PURPOSE & CAPABILITIES",
         goalBullets = listOf(
@@ -648,5 +657,107 @@ val StringsEn = AppStrings(
         openGithubBtn = "View on GitHub",
         errorPrefix = { msg -> "Update error: $msg" },
         rateLimitError = "GitHub API rate limit reached. Please try again shortly."
+    ),
+    coaching = CoachingStrings(
+        lbShort = "lb",
+        weightUnitName = { u ->
+            when (u) {
+                WeightUnit.KG -> "Kilograms (kg)"
+                WeightUnit.LB -> "Pounds (lb)"
+            }
+        },
+        heatmapTitle = "Muscle Heatmap",
+        heatmapModeRecovery = "Recovery",
+        heatmapModeVolume = "7d Volume",
+        recoveryFresh = "Fresh",
+        recoveryRecovering = "Recovering",
+        recoveryFatigued = "Fatigued",
+        volumeZoneLabel = { z ->
+            when (z) {
+                VolumeZone.UNDER_MEV -> "Below target (< MEV)"
+                VolumeZone.OPTIMAL_MAV -> "Optimal zone (MAV)"
+                VolumeZone.OVER_MRV -> "Overreach (> MRV)"
+            }
+        },
+        muscleDetailRecoveryLine = { pct, hours ->
+            if (hours == null) "Recovery: $pct% · fully rested"
+            else "Recovery: $pct% · ${hours}h since trained"
+        },
+        muscleDetailVolumeLine = { sets, mev, mavHigh, mrv ->
+            "7-day volume: $sets sets (target $mev–$mavHigh, cap $mrv)"
+        },
+        imbalanceCardTitle = "Muscle Balance & Symmetry (14d)",
+        imbalancePairLabels = { k ->
+            when (k) {
+                ImbalanceKind.PUSH_VS_PULL -> "Push" to "Pull"
+                ImbalanceKind.ANTERIOR_VS_POSTERIOR_LEGS -> "Quads" to "Posterior Chain"
+                ImbalanceKind.UPPER_VS_LOWER -> "Upper Body" to "Lower Body"
+            }
+        },
+        imbalanceAdvice = { k, st ->
+            when (st) {
+                ImbalanceStatus.NO_DATA -> "Not enough working sets in the last 14 days"
+                ImbalanceStatus.BALANCED -> "Well-balanced training ratio"
+                ImbalanceStatus.LEFT_DOMINANT -> when (k) {
+                    ImbalanceKind.PUSH_VS_PULL -> "Push-heavy — add 2–4 sets of rows, pull-ups, or rear delts"
+                    ImbalanceKind.ANTERIOR_VS_POSTERIOR_LEGS -> "Quad-dominant — add RDLs, hip thrusts, or leg curls"
+                    ImbalanceKind.UPPER_VS_LOWER -> "Upper-heavy — add working leg volume"
+                }
+                ImbalanceStatus.RIGHT_DOMINANT -> when (k) {
+                    ImbalanceKind.PUSH_VS_PULL -> "Pull-heavy — add chest or overhead pressing sets"
+                    ImbalanceKind.ANTERIOR_VS_POSTERIOR_LEGS -> "Posterior-dominant — add squats, lunges, or leg extensions"
+                    ImbalanceKind.UPPER_VS_LOWER -> "Lower-heavy — add chest, back, or shoulder volume"
+                }
+            }
+        },
+        mesocycleProgressLine = { wk, totalW, done, total ->
+            "Mesocycle: Wk $wk/$totalW · completed $done/$total days"
+        },
+        dayCompletedBadge = "Done",
+        deloadBadge = "DELOAD",
+        deloadToggleLabel = "Deload session",
+        deloadToggleHint = "-15% load, -40% sets, RPE ≤ 7",
+        deloadRecommendedBanner = "Fatigue accumulated — a Deload session is recommended",
+        deloadScheduleLabel = "Auto-Deload reminder:",
+        deloadScheduleManual = "Manual",
+        deloadScheduleEveryNWeeks = { w -> "Every $w wks" },
+        readinessDialogTitle = "Pre-Workout Readiness",
+        readinessSleepLabel = "Sleep quality",
+        readinessEnergyLabel = "Energy & focus",
+        readinessRecoveryLabel = "Muscle freshness",
+        readinessTierSummary = { tier, pct ->
+            when (tier) {
+                ReadinessTier.HIGH -> "Readiness $pct% — prime day to push progression!"
+                ReadinessTier.NORMAL -> "Readiness $pct% — stick to today's plan."
+                ReadinessTier.LOW -> "Readiness $pct% — consider easing back (-5% load, -1 RPE)."
+                ReadinessTier.FATIGUED -> "Readiness $pct% — high fatigue, Deload (-15%) recommended."
+            }
+        },
+        readinessStartPlannedBtn = "As Planned",
+        readinessStartLightBtn = "Ease (-5%)",
+        readinessStartDeloadBtn = "Deload (-15%)",
+        readinessSkipBtn = "Skip",
+        readinessBadgeShort = { pct -> "Ready $pct%" },
+        exerciseTimerTitle = "Exercise Timers",
+        exerciseTimerModeName = { m ->
+            when (m) {
+                ExerciseTimerMode.STOPWATCH -> "Stopwatch"
+                ExerciseTimerMode.COUNTDOWN -> "Isometric"
+                ExerciseTimerMode.EMOM -> "EMOM"
+                ExerciseTimerMode.TABATA -> "Tabata"
+                ExerciseTimerMode.AMRAP -> "AMRAP"
+            }
+        },
+        timerPhaseWork = "WORK",
+        timerPhaseRest = "REST",
+        timerPhaseDone = "FINISHED",
+        timerRoundLine = { cur, total -> "Round $cur of $total" },
+        timerAmrapRounds = { n -> "Rounds completed: $n" },
+        timerWorkSecLabel = "Work (s)",
+        timerRestSecLabel = "Rest (s)",
+        timerRoundsLabel = "Rounds",
+        timerDurationSecLabel = "Duration (s)",
+        timerAddRoundBtn = "+1 Round",
+        exerciseTimerContentDesc = "Exercise Timers"
     )
 )

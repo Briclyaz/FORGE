@@ -1,7 +1,12 @@
 package com.example.forge.domain.i18n
 
+import com.example.forge.domain.math.ImbalanceKind
+import com.example.forge.domain.math.ImbalanceStatus
+import com.example.forge.domain.math.ReadinessTier
+import com.example.forge.domain.math.VolumeZone
 import com.example.forge.domain.model.AccentOption
 import com.example.forge.domain.model.EquipmentType
+import com.example.forge.domain.model.ExerciseTimerMode
 import com.example.forge.domain.model.ExperienceLevel
 import com.example.forge.domain.model.Gender
 import com.example.forge.domain.model.GymEquipmentAccess
@@ -14,6 +19,7 @@ import com.example.forge.domain.model.ThemeMode
 import com.example.forge.domain.model.TrainingGoal
 import com.example.forge.domain.model.UpdateChannel
 import com.example.forge.domain.model.WeightMode
+import com.example.forge.domain.model.WeightUnit
 
 val StringsRu = AppStrings(
     language = AppLanguage.RU,
@@ -307,8 +313,9 @@ val StringsRu = AppStrings(
         addSetShortBtn = "+ Подход"
     ),
     tools = ToolsStrings(
-        platesTab = { bar -> "Блины $bar кг" },
+        platesTab = { bar -> "Блины $bar" },
         rpeTab = "RPE / 1RM",
+        timersTab = "Таймеры",
         modeTargetToPlates = "По весу → Блины",
         modeManualLoad = "Собрать вручную",
         totalBarWeightLabel = "Итоговый вес штанги",
@@ -335,10 +342,12 @@ val StringsRu = AppStrings(
         accentColorLabel = "Акцентный цвет:",
         trainingModulesTitle = "Тренировки и модули",
         intensityScaleLabel = "Шкала интенсивности:",
+        weightUnitLabel = "Единицы измерения веса:",
         autoStartTimer = "Автозапуск таймера отдыха",
         vibrateOnRestEnd = "Вибрация при завершении отдыха",
         timerSoundChime = "Звуковой сигнал таймера",
         keepScreenOnWorkout = "Не гасить экран во время тренировки",
+        enableReadinessCheckIn = "Чек-ин готовности перед тренировкой",
         moduleNutritionTracker = "Модуль: Дневник питания и шагов",
         moduleBodyMeasurements = "Модуль: Замеры тела и % жира",
         athleteProfileTitle = "Профиль атлета",
@@ -371,7 +380,7 @@ val StringsRu = AppStrings(
     ),
     info = InfoStrings(
         aboutTitle = "О приложении FORGE",
-        versionTag = "v0.3 BETA",
+        versionTag = "v0.4 BETA",
         aboutDescription = "FORGE — это универсальный офлайн-ассистент для тренировок в тренажёрном зале и дома. Приложение создано для того, чтобы сделать силовой и фитнес-прогресс понятным, точным и максимально удобным прямо во время работы с весами.",
         goalsHeader = "ЦЕЛИ И ЗАДАЧИ",
         goalBullets = listOf(
@@ -550,5 +559,107 @@ val StringsRu = AppStrings(
         openGithubBtn = "Открыть на GitHub",
         errorPrefix = { msg -> "Ошибка: $msg" },
         rateLimitError = "Превышен лимит запросов GitHub API. Попробуйте чуть позже."
+    ),
+    coaching = CoachingStrings(
+        lbShort = "фунт",
+        weightUnitName = { u ->
+            when (u) {
+                WeightUnit.KG -> "Килограммы (кг)"
+                WeightUnit.LB -> "Фунты (lb)"
+            }
+        },
+        heatmapTitle = "Тепловая карта мышц",
+        heatmapModeRecovery = "Восстановление",
+        heatmapModeVolume = "Объём 7 дн.",
+        recoveryFresh = "Свежие",
+        recoveryRecovering = "Восст.",
+        recoveryFatigued = "Устали",
+        volumeZoneLabel = { z ->
+            when (z) {
+                VolumeZone.UNDER_MEV -> "Ниже нормы (< MEV)"
+                VolumeZone.OPTIMAL_MAV -> "Оптимум (MAV)"
+                VolumeZone.OVER_MRV -> "Перегрузка (> MRV)"
+            }
+        },
+        muscleDetailRecoveryLine = { pct, hours ->
+            if (hours == null) "Восстановление: $pct% · давно не нагружалась"
+            else "Восстановление: $pct% · $hours ч после нагрузки"
+        },
+        muscleDetailVolumeLine = { sets, mev, mavHigh, mrv ->
+            "Объём за 7 дн.: $sets подх. (цель $mev–$mavHigh, порог $mrv)"
+        },
+        imbalanceCardTitle = "Баланс и симметрия мышц (14 дн.)",
+        imbalancePairLabels = { k ->
+            when (k) {
+                ImbalanceKind.PUSH_VS_PULL -> "Жим" to "Тяга"
+                ImbalanceKind.ANTERIOR_VS_POSTERIOR_LEGS -> "Квадрицепс" to "Задняя цепь"
+                ImbalanceKind.UPPER_VS_LOWER -> "Верх тела" to "Низ тела"
+            }
+        },
+        imbalanceAdvice = { k, st ->
+            when (st) {
+                ImbalanceStatus.NO_DATA -> "Недостаточно подходов за 14 дней"
+                ImbalanceStatus.BALANCED -> "Отличный баланс нагрузки"
+                ImbalanceStatus.LEFT_DOMINANT -> when (k) {
+                    ImbalanceKind.PUSH_VS_PULL -> "Перекос в жимы — добавьте 2–4 подхода тяг или задней дельты"
+                    ImbalanceKind.ANTERIOR_VS_POSTERIOR_LEGS -> "Доминирует передняя поверхность — добавьте румынскую тягу или сгибания"
+                    ImbalanceKind.UPPER_VS_LOWER -> "Верх опережает низ — добавьте рабочий объём на ноги"
+                }
+                ImbalanceStatus.RIGHT_DOMINANT -> when (k) {
+                    ImbalanceKind.PUSH_VS_PULL -> "Перекос в тяги — добавьте объём на грудь или жимы"
+                    ImbalanceKind.ANTERIOR_VS_POSTERIOR_LEGS -> "Доминирует задняя цепь — добавьте приседания или разгибания ног"
+                    ImbalanceKind.UPPER_VS_LOWER -> "Низ опережает верх — добавьте объём на грудь, спину или плечи"
+                }
+            }
+        },
+        mesocycleProgressLine = { wk, totalW, done, total ->
+            "Мезоцикл: нед. $wk/$totalW · пройдено $done/$total дн."
+        },
+        dayCompletedBadge = "Пройдено",
+        deloadBadge = "DELOAD",
+        deloadToggleLabel = "Разгрузочная тренировка (Deload)",
+        deloadToggleHint = "-15% веса, -40% подходов, RPE ≤ 7",
+        deloadRecommendedBanner = "Накоплена усталость — рекомендуется провести разгрузочную тренировку (Deload)",
+        deloadScheduleLabel = "Авто-напоминание Deload:",
+        deloadScheduleManual = "Вручную",
+        deloadScheduleEveryNWeeks = { w -> "Каждые $w нед." },
+        readinessDialogTitle = "Готовность к тренировке",
+        readinessSleepLabel = "Качество сна",
+        readinessEnergyLabel = "Энергия и тонус",
+        readinessRecoveryLabel = "Свежесть мышц",
+        readinessTierSummary = { tier, pct ->
+            when (tier) {
+                ReadinessTier.HIGH -> "Готовность $pct% — отличный день для прогрессии!"
+                ReadinessTier.NORMAL -> "Готовность $pct% — работаем спокойно по плану."
+                ReadinessTier.LOW -> "Готовность $pct% — лучше чуть сбавить темп (-5% веса, -1 RPE)."
+                ReadinessTier.FATIGUED -> "Готовность $pct% — сильная усталость, рекомендуется Deload (-15%)."
+            }
+        },
+        readinessStartPlannedBtn = "По плану",
+        readinessStartLightBtn = "Облегчить (-5%)",
+        readinessStartDeloadBtn = "Deload (-15%)",
+        readinessSkipBtn = "Пропустить",
+        readinessBadgeShort = { pct -> "Тонус $pct%" },
+        exerciseTimerTitle = "Таймер упражнений",
+        exerciseTimerModeName = { m ->
+            when (m) {
+                ExerciseTimerMode.STOPWATCH -> "Секундомер"
+                ExerciseTimerMode.COUNTDOWN -> "Статика"
+                ExerciseTimerMode.EMOM -> "EMOM"
+                ExerciseTimerMode.TABATA -> "Tabata"
+                ExerciseTimerMode.AMRAP -> "AMRAP"
+            }
+        },
+        timerPhaseWork = "РАБОТА",
+        timerPhaseRest = "ОТДЫХ",
+        timerPhaseDone = "ЗАВЕРШЕНО",
+        timerRoundLine = { cur, total -> "Раунд $cur из $total" },
+        timerAmrapRounds = { n -> "Выполнено кругов: $n" },
+        timerWorkSecLabel = "Работа (с)",
+        timerRestSecLabel = "Отдых (с)",
+        timerRoundsLabel = "Раунды",
+        timerDurationSecLabel = "Длительность (с)",
+        timerAddRoundBtn = "+1 круг",
+        exerciseTimerContentDesc = "Таймер упражнений"
     )
 )

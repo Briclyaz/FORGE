@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import com.example.forge.domain.math.BarbellPlateSolver
 import com.example.forge.domain.math.PlateLoadResult
 import com.example.forge.domain.math.WarmupSetPlan
+import com.example.forge.domain.model.WeightUnit
 import com.example.forge.ui.theme.ForgeTheme
 
 private data class PlateVisualStyle(
@@ -51,20 +52,23 @@ private data class PlateVisualStyle(
  * Titanium calibrated bumper plate aesthetic: dark metallic graphite & steel disks
  * with bevel sheen and crisp accent stripes, matching the Dark Carbon identity.
  */
-private fun styleForTitaniumPlate(weightKg: Float, accent: Color): PlateVisualStyle = when (weightKg) {
-    25f -> PlateVisualStyle(0.96f, 17f, Color(0xFF2B2F3D), Color(0xFF181A22), accent, Color(0xFFF5F6FA), "25")
-    20f -> PlateVisualStyle(0.88f, 15f, Color(0xFF343949), Color(0xFF1D202A), accent.copy(alpha = 0.78f), Color(0xFFF5F6FA), "20")
-    15f -> PlateVisualStyle(0.78f, 14f, Color(0xFF3E4456), Color(0xFF252936), Color(0xFFE2B96F), Color(0xFFF5F6FA), "15")
-    10f -> PlateVisualStyle(0.68f, 13f, accent, accent.copy(alpha = 0.75f), null, Color(0xFF090A0D), "10")
-    5f -> PlateVisualStyle(0.56f, 11.5f, Color(0xFF565D73), Color(0xFF383D4C), Color(0xFF9CA3B5), Color(0xFFF5F6FA), "5")
+private fun styleForTitaniumPlate(weight: Float, accent: Color): PlateVisualStyle = when (weight) {
+    45f -> PlateVisualStyle(0.96f, 17f, Color(0xFF2B2F3D), Color(0xFF181A22), accent, Color(0xFFF5F6FA), "45")
+    35f -> PlateVisualStyle(0.88f, 15f, Color(0xFF343949), Color(0xFF1D202A), Color(0xFFE2B96F), Color(0xFFF5F6FA), "35")
+    25f -> PlateVisualStyle(0.92f, 16f, Color(0xFF2B2F3D), Color(0xFF181A22), accent, Color(0xFFF5F6FA), "25")
+    20f -> PlateVisualStyle(0.86f, 15f, Color(0xFF343949), Color(0xFF1D202A), accent.copy(alpha = 0.78f), Color(0xFFF5F6FA), "20")
+    15f -> PlateVisualStyle(0.76f, 14f, Color(0xFF3E4456), Color(0xFF252936), Color(0xFFE2B96F), Color(0xFFF5F6FA), "15")
+    10f -> PlateVisualStyle(0.66f, 13f, accent, accent.copy(alpha = 0.75f), null, Color(0xFF090A0D), "10")
+    5f -> PlateVisualStyle(0.54f, 11.5f, Color(0xFF565D73), Color(0xFF383D4C), Color(0xFF9CA3B5), Color(0xFFF5F6FA), "5")
     2.5f -> PlateVisualStyle(0.44f, 10.5f, Color(0xFF757D94), Color(0xFF4E5466), null, Color(0xFF090A0D), "2.5")
     1.25f -> PlateVisualStyle(0.35f, 9.5f, Color(0xFFA0A7BC), Color(0xFF6B7185), null, Color(0xFF090A0D), "1¼")
-    else -> PlateVisualStyle(0.29f, 8.5f, Color(0xFFC5CBD9), Color(0xFF8C93A6), null, Color(0xFF090A0D), BarbellPlateSolver.formatWeightShort(weightKg))
+    else -> PlateVisualStyle(0.29f, 8.5f, Color(0xFFC5CBD9), Color(0xFF8C93A6), null, Color(0xFF090A0D), BarbellPlateSolver.formatWeightShort(weight))
 }
 
 @Composable
 fun BarbellVisualizerCard(
     plateLoad: PlateLoadResult,
+    weightUnit: WeightUnit = WeightUnit.KG,
     modifier: Modifier = Modifier
 ) {
     val p = ForgeTheme.palette
@@ -159,10 +163,11 @@ fun BarbellVisualizerCard(
                 xl -= 2.dp.toPx()
             }
 
+            val unitLabel = s.weightUnitShort(weightUnit)
             val barLabel = s.plate.barOnCanvas(
                 BarbellPlateSolver.formatWeightShort(plateLoad.barbellWeightKg),
                 (plateLoad.platesPerSide.size - maxPlates).coerceAtLeast(0)
-            )
+            ).let { if (weightUnit == WeightUnit.LB) it.replace(s.common.kg, unitLabel) else it }
             val measured = measurer.measure(
                 text = barLabel,
                 style = TextStyle(fontSize = 10.sp, color = p.ink3, fontWeight = FontWeight.Medium)
@@ -173,6 +178,7 @@ fun BarbellVisualizerCard(
             )
         }
 
+        val unitLabel = s.weightUnitShort(weightUnit)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -184,14 +190,18 @@ fun BarbellVisualizerCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val perSideTxt = s.plate.perSide(BarbellPlateSolver.formatWeightShort(plateLoad.perSideKg))
+                .let { if (weightUnit == WeightUnit.LB) it.replace(s.common.kg, unitLabel) else it }
+            val loadSummary = s.plateLoadSummary(plateLoad)
+                .let { if (weightUnit == WeightUnit.LB) it.replace(s.common.kg, unitLabel) else it }
             Text(
-                text = s.plate.perSide(BarbellPlateSolver.formatWeightShort(plateLoad.perSideKg)),
+                text = perSideTxt,
                 fontSize = 12.sp,
                 color = p.ink2,
                 style = ForgeTheme.tabular
             )
             Text(
-                text = s.plateLoadSummary(plateLoad),
+                text = loadSummary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = p.accent,
@@ -200,8 +210,10 @@ fun BarbellVisualizerCard(
         }
 
         if (!plateLoad.isExact) {
+            val warnTxt = s.plate.nearestWeightWarning(BarbellPlateSolver.formatWeightShort(plateLoad.actualTotalKg))
+                .let { if (weightUnit == WeightUnit.LB) it.replace(s.common.kg, unitLabel) else it }
             Text(
-                text = s.plate.nearestWeightWarning(BarbellPlateSolver.formatWeightShort(plateLoad.actualTotalKg)),
+                text = warnTxt,
                 fontSize = 11.sp,
                 color = p.warning,
                 style = ForgeTheme.tabular
@@ -269,10 +281,12 @@ private fun DrawScope.drawTitaniumPlate(
 @Composable
 fun WarmupSetsList(
     warmups: List<WarmupSetPlan>,
+    weightUnit: WeightUnit = WeightUnit.KG,
     modifier: Modifier = Modifier
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
+    val unitLabel = s.weightUnitShort(weightUnit)
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = s.plate.warmupTitle,
@@ -281,6 +295,8 @@ fun WarmupSetsList(
             color = p.ink3
         )
         warmups.forEach { w ->
+            val summary = s.plateLoadSummary(w.plateLoad)
+                .let { if (weightUnit == WeightUnit.LB) it.replace(s.common.kg, unitLabel) else it }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -291,14 +307,14 @@ fun WarmupSetsList(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${s.warmupLabel(w.label)} · ${BarbellPlateSolver.formatWeightShort(w.weightKg)} ${s.common.kg} × ${w.reps}",
+                    text = "${s.warmupLabel(w.label)} · ${BarbellPlateSolver.formatWeightShort(w.weightKg)} $unitLabel × ${w.reps}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = p.ink,
                     style = ForgeTheme.tabular
                 )
                 Text(
-                    text = s.plateLoadSummary(w.plateLoad),
+                    text = summary,
                     fontSize = 11.sp,
                     color = p.ink3,
                     style = ForgeTheme.tabular

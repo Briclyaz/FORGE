@@ -14,6 +14,8 @@ import com.example.forge.data.preferences.UserPreferences
 import com.example.forge.domain.i18n.AppLanguage
 import com.example.forge.domain.i18n.StringsRegistry
 import com.example.forge.domain.math.RtsRpeEngine
+import com.example.forge.domain.math.WeightUnitConverter
+import com.example.forge.domain.model.WeightUnit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -65,23 +67,32 @@ object ExportEngine {
         exercisesById: Map<String, ExerciseEntity>,
         trackerDays: List<DailyTrackerEntity>,
         measurements: List<BodyMeasurementEntity>,
-        language: AppLanguage = AppLanguage.RU
+        language: AppLanguage = AppLanguage.RU,
+        weightUnit: WeightUnit = WeightUnit.KG
     ): ByteArray {
         val s = StringsRegistry.get(language)
+        val unitLabel = s.weightUnitShort(weightUnit)
         val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
         val exBySession = sessionExercises.groupBy { it.sessionId }
         val setsByEx = setLogs.groupBy { it.sessionExerciseId }
 
         // Sheet 1: Workouts & Sets
-        val workoutRows = mutableListOf<List<Any>>(s.export.workoutHeaders)
+        val workoutHeaders = s.export.workoutHeaders.map { h ->
+            if (weightUnit == WeightUnit.LB) h.replace("(кг)", "($unitLabel)").replace("(kg)", "($unitLabel)") else h
+        }
+        val workoutRows = mutableListOf<List<Any>>(workoutHeaders)
         for (ws in sessions.sortedByDescending { it.startedAt }) {
             val dt = dateFmt.format(Date(ws.startedAt))
             for (se in exBySession[ws.id].orEmpty().sortedBy { it.orderIndex }) {
                 val ex = exercisesById[se.exerciseId]
                 val mult = ex?.unilateralMultiplier ?: 1
                 for (st in setsByEx[se.id].orEmpty().sortedBy { it.setIndex }) {
-                    val e1rm = st.rpe?.let { RtsRpeEngine.calcE1RM(st.weightKg, st.reps, it) } ?: ""
-                    val tonnage = if (st.isCompleted) (st.weightKg * st.reps * mult).toInt() else 0
+                    val e1rmKg = st.rpe?.let { RtsRpeEngine.calcE1RM(st.weightKg, st.reps, it) }
+                    val e1rmDisplay: Any = e1rmKg?.let { WeightUnitConverter.toDisplay(it, weightUnit) } ?: ""
+                    val tonnageKg = if (st.isCompleted) (st.weightKg * st.reps * mult).toInt() else 0
+                    val tonnageDisplay = if (weightUnit == WeightUnit.LB) {
+                        (tonnageKg * WeightUnitConverter.KG_TO_LB).toInt()
+                    } else tonnageKg
                     workoutRows.add(
                         listOf(
                             dt,
@@ -91,11 +102,11 @@ object ExportEngine {
                             ex?.primaryMuscle?.let { s.enums.muscleGroup(it) } ?: "",
                             st.setIndex + 1,
                             s.enums.setType(st.setType),
-                            st.weightKg,
+                            WeightUnitConverter.toDisplay(st.weightKg, weightUnit),
                             st.reps,
                             st.rpe ?: "",
-                            e1rm,
-                            tonnage,
+                            e1rmDisplay,
+                            tonnageDisplay,
                             if (st.isCompleted) s.common.yes else s.common.no
                         )
                     )
@@ -104,7 +115,10 @@ object ExportEngine {
         }
 
         // Sheet 2: Daily Tracker
-        val trackerRows = mutableListOf<List<Any>>(s.export.trackerHeaders)
+        val trackerHeaders = s.export.trackerHeaders.map { h ->
+            if (weightUnit == WeightUnit.LB) h.replace("(кг)", "($unitLabel)").replace("(kg)", "($unitLabel)") else h
+        }
+        val trackerRows = mutableListOf<List<Any>>(trackerHeaders)
         for (d in trackerDays.sortedByDescending { it.epochDay }) {
             val kcal = if (d.proteinG != null || d.fatG != null || d.carbsG != null) {
                 (d.proteinG ?: 0) * 4 + (d.fatG ?: 0) * 9 + (d.carbsG ?: 0) * 4
@@ -112,7 +126,7 @@ object ExportEngine {
             trackerRows.add(
                 listOf(
                     LocalDate.ofEpochDay(d.epochDay).toString(),
-                    d.bodyWeightKg ?: "",
+                    d.bodyWeightKg?.let { WeightUnitConverter.toDisplay(it, weightUnit) } ?: "",
                     d.proteinG ?: "",
                     d.fatG ?: "",
                     d.carbsG ?: "",

@@ -42,6 +42,9 @@ import com.example.forge.domain.model.SplitType
 import com.example.forge.domain.model.ThemeMode
 import com.example.forge.domain.model.UpdateChannel
 import com.example.forge.domain.model.WeightMode
+import com.example.forge.domain.model.WeightUnit
+import com.example.forge.service.ExerciseTimerController
+import com.example.forge.service.ExerciseTimerState
 import com.example.forge.service.RestTimerController
 import com.example.forge.service.RestTimerState
 import kotlinx.coroutines.CancellationException
@@ -124,6 +127,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val restTimer: StateFlow<RestTimerState> = RestTimerController.state
+    val exerciseTimer: StateFlow<ExerciseTimerState> = ExerciseTimerController.state
 
     private val _previousSetsCache = MutableStateFlow<Map<String, List<SetLogEntity>>>(emptyMap())
     val previousSetsCache: StateFlow<Map<String, List<SetLogEntity>>> = _previousSetsCache.asStateFlow()
@@ -154,6 +158,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             preferences.collect { p ->
                 RestTimerController.configureFeedback(p.soundEnabled, p.hapticsEnabled, p.language)
+                ExerciseTimerController.configureFeedback(p.soundEnabled, p.hapticsEnabled)
             }
         }
         viewModelScope.launch {
@@ -205,7 +210,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== WORKOUT LIVE SESSION ====================
 
-    fun startDayWorkout(day: ProgramDayWithExercises) {
+    fun startDayWorkout(
+        day: ProgramDayWithExercises,
+        isDeload: Boolean = false,
+        readinessScore: Int? = null,
+        weightMultiplier: Float = 1.0f,
+        rpeDelta: Float = 0f
+    ) {
         viewModelScope.launch {
             val strings = s()
             _sessionPrCount.value = 0
@@ -216,19 +227,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 programDayId = day.day.id,
                 title = title,
                 templates = day.exercises.map { it.template },
-                gymProfile = activeGymProfile.value
+                gymProfile = activeGymProfile.value,
+                isDeload = isDeload,
+                readinessScore = readinessScore,
+                weightMultiplier = weightMultiplier,
+                rpeDelta = rpeDelta
             )
             emitToast(strings.toast.workoutStarted)
         }
     }
 
-    fun startEmptyWorkout() {
+    fun startEmptyWorkout(
+        isDeload: Boolean = false,
+        readinessScore: Int? = null
+    ) {
         viewModelScope.launch {
             val strings = s()
             _sessionPrCount.value = 0
             repo.startEmptySession(
                 title = strings.toast.freeWorkoutTitle,
-                gymProfileId = activeGymProfile.value?.id
+                gymProfileId = activeGymProfile.value?.id,
+                isDeload = isDeload,
+                readinessScore = readinessScore
             )
             emitToast(strings.toast.freeWorkoutStarted)
         }
@@ -769,10 +789,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) = updatePreferences { it.copy(themeMode = mode) }
     fun setAccent(accent: AccentOption) = updatePreferences { it.copy(accentOption = accent) }
+    fun setWeightUnit(unit: WeightUnit) = updatePreferences { it.copy(weightUnit = unit) }
+
+    fun updateProgramDeloadEveryWeeks(programId: String, weeks: Int) {
+        viewModelScope.launch {
+            repo.updateProgramDeloadEveryWeeks(programId, weeks.coerceIn(0, 12))
+        }
+    }
 
     suspend fun exportJsonString(): String = repo.createBackupJson()
 
-    suspend fun exportXlsxBytes(): ByteArray = repo.createXlsxExportBytes(preferences.value.language)
+    suspend fun exportXlsxBytes(): ByteArray = repo.createXlsxExportBytes(
+        language = preferences.value.language,
+        weightUnit = preferences.value.weightUnit
+    )
 
     fun importJsonString(raw: String) {
         viewModelScope.launch {

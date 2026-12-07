@@ -63,11 +63,14 @@ import com.example.forge.data.local.entity.WorkoutSessionWithDetails
 import com.example.forge.data.preferences.UserPreferences
 import com.example.forge.domain.math.BarbellPlateSolver
 import com.example.forge.domain.math.BodyMetricsEngine
+import com.example.forge.domain.math.MuscleRecoveryEngine
 import com.example.forge.domain.math.RtsRpeEngine
+import com.example.forge.domain.math.WeightUnitConverter
 import com.example.forge.domain.model.Gender
 import com.example.forge.domain.model.IntensityMetric
 import com.example.forge.domain.model.SetType
 import com.example.forge.domain.model.WeightMode
+import com.example.forge.domain.model.WeightUnit
 import com.example.forge.ui.AppViewModel
 import com.example.forge.ui.components.BarChartCard
 import com.example.forge.ui.components.ChartPoint
@@ -75,6 +78,8 @@ import com.example.forge.ui.components.GymKeypadBottomSheet
 import com.example.forge.ui.components.HorizontalVolumeBars
 import com.example.forge.ui.components.LineTrendChart
 import com.example.forge.ui.components.MacroDonutRow
+import com.example.forge.ui.components.MuscleHeatmapCard
+import com.example.forge.ui.components.MuscleImbalanceCard
 import com.example.forge.ui.components.ForgeCard
 import com.example.forge.ui.components.RpePickerBottomSheet
 import com.example.forge.ui.components.SegmentedRow
@@ -214,7 +219,16 @@ private fun AnalyticsPane(
         mutableStateOf(chartableExercises.firstOrNull()?.id ?: "bench")
     }
 
-    val e1rmSeries = remember(completedSessions, selectedChartExId) {
+    val unit = prefs.weightUnit
+    val unitLabel = s.weightUnitShort(unit)
+    val muscleStatuses = remember(completedSessions) {
+        MuscleRecoveryEngine.analyzeRecoveryAndVolume(completedSessions)
+    }
+    val imbalanceMetrics = remember(completedSessions) {
+        MuscleRecoveryEngine.analyzeImbalances(completedSessions)
+    }
+
+    val e1rmSeries = remember(completedSessions, selectedChartExId, unit) {
         completedSessions
             .sortedBy { it.session.startedAt }
             .mapNotNull { s ->
@@ -223,20 +237,21 @@ private fun AnalyticsPane(
                     .filter { it.isCompleted && it.setType != SetType.WARMUP && it.weightKg > 0f && it.reps > 0 }
                     .mapNotNull { st -> RtsRpeEngine.calcE1RM(st.weightKg, st.reps, st.rpe ?: 9.5f) }
                     .maxOrNull() ?: return@mapNotNull null
-                ChartPoint(fmt.format(Date(s.session.startedAt)), best)
+                ChartPoint(fmt.format(Date(s.session.startedAt)), WeightUnitConverter.toDisplay(best, unit))
             }
     }
 
-    val sessionTonnageBars = remember(completedSessions) {
+    val sessionTonnageBars = remember(completedSessions, unit) {
         completedSessions.take(10).reversed().map { s ->
-            val ton = s.exercises.sumOf { ex ->
+            val tonKg = s.exercises.sumOf { ex ->
                 val mult = ex.exercise.unilateralMultiplier
                 ex.sets.sumOf { st ->
                     if (st.isCompleted && ex.exercise.weightMode != WeightMode.CARDIO && st.setType != SetType.WARMUP)
                         (st.weightKg * st.reps * mult).toDouble() else 0.0
                 }
             }.toFloat()
-            ChartPoint(fmt.format(Date(s.session.startedAt)), ton)
+            val tonDisp = if (unit == WeightUnit.LB) tonKg * WeightUnitConverter.KG_TO_LB else tonKg
+            ChartPoint(fmt.format(Date(s.session.startedAt)), tonDisp)
         }
     }
 
@@ -249,18 +264,33 @@ private fun AnalyticsPane(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     KpiTile(s.progress.kpiWorkoutsTitle, "${completedSessions.size}", s.progress.kpiWorkoutsSub, Modifier.weight(1f))
-                    KpiTile(s.progress.kpiTonnage7dTitle, "$recent7dTonnage ${s.common.kg}", s.progress.kpiTonnage7dSub, Modifier.weight(1f))
+                    KpiTile(
+                        s.progress.kpiTonnage7dTitle,
+                        "${WeightUnitConverter.formatTonnage(recent7dTonnage, unit)} $unitLabel",
+                        s.progress.kpiTonnage7dSub,
+                        Modifier.weight(1f)
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     KpiTile(s.progress.kpiPrsTitle, "${exercises.count { it.personalBest1RM != null }}", s.progress.kpiPrsSub, Modifier.weight(1f))
                     KpiTile(
                         s.progress.kpiBenchIndexTitle,
                         if (strengthIndex > 0f) String.format("%.2f×", strengthIndex) else "—",
-                        if (bench1RM > 0f) "1RM ${BarbellPlateSolver.formatWeightShort(bench1RM)} ${s.common.kg}" else s.progress.kpiBenchIndexSubEmpty,
+                        if (bench1RM > 0f) "1RM ${WeightUnitConverter.formatValue(bench1RM, unit)} $unitLabel" else s.progress.kpiBenchIndexSubEmpty,
                         Modifier.weight(1f)
                     )
                 }
             }
+        }
+
+        // Muscle Recovery & 7d Volume Heatmap
+        item {
+            MuscleHeatmapCard(statuses = muscleStatuses)
+        }
+
+        // 14d Muscle Balance & Symmetry
+        item {
+            MuscleImbalanceCard(metrics = imbalanceMetrics)
         }
 
         if (muscleSets7d.isNotEmpty()) {
@@ -384,7 +414,30 @@ private fun AnalyticsPane(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(ws.session.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(ws.session.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                                if (ws.session.isDeload) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(p.warning.copy(alpha = 0.18f))
+                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(s.coaching.deloadBadge, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = p.warning)
+                                    }
+                                }
+                                ws.session.readinessScore?.let { rScore ->
+                                    Text(
+                                        text = s.coaching.readinessBadgeShort(rScore),
+                                        fontSize = 10.sp,
+                                        color = p.ink3,
+                                        style = ForgeTheme.tabular
+                                    )
+                                }
+                            }
                             Text(
                                 text = s.progress.sessionRowMeta(fmt.format(Date(ws.session.startedAt)), durMin, doneSets),
                                 fontSize = 11.sp,
@@ -402,7 +455,13 @@ private fun AnalyticsPane(
                                 )
                             }
                         }
-                        Text("$ton ${s.common.kg}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.accent, style = ForgeTheme.tabular)
+                        Text(
+                            text = "${WeightUnitConverter.formatTonnage(ton, unit)} $unitLabel",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.accent,
+                            style = ForgeTheme.tabular
+                        )
                     }
                 }
             }
@@ -417,6 +476,7 @@ private fun AnalyticsPane(
             vm = vm,
             session = inspectedSession,
             showRir = prefs.intensityMetric == IntensityMetric.RIR,
+            weightUnit = unit,
             onRepeat = {
                 vm.repeatCompletedWorkout(inspectedSession)
                 inspectedSessionId = null
@@ -451,12 +511,14 @@ private fun SessionHistoryDetailSheet(
     vm: AppViewModel,
     session: WorkoutSessionWithDetails,
     showRir: Boolean,
+    weightUnit: WeightUnit,
     onRepeat: () -> Unit,
     onDeleted: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
+    val unitLabel = s.weightUnitShort(weightUnit)
     val fmt = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
     var isEditing by remember(session.session.id) { mutableStateOf(false) }
     var showDeleteConfirm by remember(session.session.id) { mutableStateOf(false) }
@@ -564,6 +626,7 @@ private fun SessionHistoryDetailSheet(
                     exItem = exItem,
                     isEditing = isEditing,
                     showRir = showRir,
+                    weightUnit = weightUnit,
                     stepKg = vm.resolveStep(exItem.exercise),
                     onUpdateExerciseNote = { vm.updateSessionExerciseNotes(exItem.sessionExercise.id, it) },
                     onUpdateSet = { st -> vm.updateHistorySet(st, exItem.exercise.id) },
@@ -585,13 +648,13 @@ private fun SessionHistoryDetailSheet(
         val exTitle = s.exerciseName(target.exercise)
         GymKeypadBottomSheet(
             title = if (target.isWeight) s.workout.keypadWeightTitle(exTitle) else s.workout.keypadRepsTitle(exTitle),
-            initialValue = if (target.isWeight) target.setLog.weightKg else target.setLog.reps.toFloat(),
+            initialValue = if (target.isWeight) WeightUnitConverter.toDisplay(target.setLog.weightKg, weightUnit) else target.setLog.reps.toFloat(),
             isDecimal = target.isWeight,
-            unitSuffix = if (target.isWeight) s.common.kg else s.common.repsShort,
-            stepDelta = target.stepKg,
+            unitSuffix = if (target.isWeight) unitLabel else s.common.repsShort,
+            stepDelta = if (target.isWeight) WeightUnitConverter.displayStep(target.stepKg, weightUnit) else 1f,
             onConfirm = { newVal ->
                 val updated = if (target.isWeight) {
-                    target.setLog.copy(weightKg = newVal, isCompleted = true)
+                    target.setLog.copy(weightKg = WeightUnitConverter.fromDisplay(newVal, weightUnit), isCompleted = true)
                 } else {
                     target.setLog.copy(reps = newVal.toInt().coerceAtLeast(0), isCompleted = true)
                 }
@@ -641,6 +704,7 @@ private fun HistoryExerciseCard(
     exItem: SessionExerciseWithDetails,
     isEditing: Boolean,
     showRir: Boolean,
+    weightUnit: WeightUnit,
     stepKg: Float,
     onUpdateExerciseNote: (String) -> Unit,
     onUpdateSet: (SetLogEntity) -> Unit,
@@ -651,6 +715,7 @@ private fun HistoryExerciseCard(
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
+    val unitLabel = s.weightUnitShort(weightUnit)
     var exNote by remember(exItem.sessionExercise.id, exItem.sessionExercise.notes) {
         mutableStateOf(exItem.sessionExercise.notes)
     }
@@ -691,9 +756,9 @@ private fun HistoryExerciseCard(
                     else " @ RPE ${String.format("%.1f", r)}"
                 }.orEmpty()
                 val e1rm = if (st.setType != SetType.WARMUP) st.rpe?.let { RtsRpeEngine.calcE1RM(st.weightKg, st.reps, it) } else null
-                val e1Str = e1rm?.let { " · e1RM ${BarbellPlateSolver.formatWeightShort(it)}" }.orEmpty()
+                val e1Str = e1rm?.let { " · e1RM ${WeightUnitConverter.formatValue(it, weightUnit)}" }.orEmpty()
                 Text(
-                    text = "$typePrefix ${BarbellPlateSolver.formatWeightShort(st.weightKg)} ${s.common.kg} × ${st.reps}$rpeStr$e1Str",
+                    text = "$typePrefix ${WeightUnitConverter.formatValue(st.weightKg, weightUnit)} $unitLabel × ${st.reps}$rpeStr$e1Str",
                     fontSize = 12.sp,
                     color = if (st.setType == SetType.WARMUP) p.ink3 else p.ink2,
                     style = ForgeTheme.tabular
@@ -739,7 +804,7 @@ private fun HistoryExerciseCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "${BarbellPlateSolver.formatWeightShort(st.weightKg)} ${s.common.kg}",
+                            text = "${WeightUnitConverter.formatValue(st.weightKg, weightUnit)} $unitLabel",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = p.ink,

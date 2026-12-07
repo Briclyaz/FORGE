@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,6 +62,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.forge.data.local.entity.ExerciseEntity
 import com.example.forge.domain.i18n.AppLanguage
+import com.example.forge.domain.math.BarbellPlateSolver
+import com.example.forge.domain.math.ImbalanceMetric
+import com.example.forge.domain.math.ImbalanceStatus
+import com.example.forge.domain.math.MuscleRecoveryEngine
+import com.example.forge.domain.math.MuscleStatus
+import com.example.forge.domain.math.VolumeZone
 import com.example.forge.domain.model.MuscleGroup
 import com.example.forge.ui.theme.ForgeTheme
 import kotlinx.coroutines.Dispatchers
@@ -526,4 +534,267 @@ fun ExerciseTechniqueBottomSheet(
         }
     }
 }
+
+private fun zoneToMuscleGroup(zone: MuscleZone): MuscleGroup = when (zone) {
+    MuscleZone.CHEST -> MuscleGroup.CHEST
+    MuscleZone.SHOULDERS -> MuscleGroup.SHOULDERS
+    MuscleZone.BICEPS, MuscleZone.FOREARMS -> MuscleGroup.BICEPS
+    MuscleZone.TRICEPS -> MuscleGroup.TRICEPS
+    MuscleZone.ABS -> MuscleGroup.CORE
+    MuscleZone.TRAPS, MuscleZone.BACK, MuscleZone.LOWER_BACK -> MuscleGroup.BACK
+    MuscleZone.GLUTES -> MuscleGroup.GLUTES
+    MuscleZone.QUADS, MuscleZone.HAMSTRINGS, MuscleZone.CALVES -> MuscleGroup.LEGS
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MuscleHeatmapCard(
+    statuses: Map<MuscleGroup, MuscleStatus>,
+    modifier: Modifier = Modifier
+) {
+    val p = ForgeTheme.palette
+    val s = ForgeTheme.strings
+    val c = s.coaching
+    var modeIdx by remember { mutableIntStateOf(0) } // 0 = Recovery, 1 = Volume 7d
+    var selectedMuscle by remember { mutableStateOf(MuscleGroup.CHEST) }
+
+    fun colorForStatus(st: MuscleStatus?): Color {
+        if (st == null) return p.surfaceHighlight
+        return if (modeIdx == 0) {
+            when {
+                st.recoveryPct >= 80 -> p.success.copy(alpha = 0.78f)
+                st.recoveryPct >= 45 -> p.warning.copy(alpha = 0.82f)
+                else -> p.danger.copy(alpha = 0.85f)
+            }
+        } else {
+            when (st.volumeZone) {
+                VolumeZone.UNDER_MEV -> p.surfaceHighlight
+                VolumeZone.OPTIMAL_MAV -> p.accent.copy(alpha = 0.82f)
+                VolumeZone.OVER_MRV -> p.danger.copy(alpha = 0.85f)
+            }
+        }
+    }
+
+    ForgeCard(modifier = modifier) {
+        Text(c.heatmapTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+        Spacer(Modifier.height(8.dp))
+        SegmentedRow(
+            items = listOf(c.heatmapModeRecovery, c.heatmapModeVolume),
+            selectedIndex = modeIdx,
+            onSelect = { modeIdx = it }
+        )
+        Spacer(Modifier.height(10.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(196.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(p.surfaceElevated)
+                .border(1.dp, p.lineStrong, RoundedCornerShape(14.dp))
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val halfW = size.width / 2f
+                val strokeColor = p.lineStrong
+                val headFill = p.surfaceHighlight
+                val colorFor: (MuscleZone) -> Color = { z ->
+                    val mg = zoneToMuscleGroup(z)
+                    val base = colorForStatus(statuses[mg])
+                    if (mg == selectedMuscle) base else base.copy(alpha = base.alpha * 0.72f)
+                }
+                drawFrontBody(halfW * 0.5f, size.height, strokeColor, headFill, colorFor)
+                drawBackBody(halfW * 1.5f, size.height, strokeColor, headFill, colorFor)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (modeIdx == 0) {
+                HeatmapLegendDot(p.success, c.recoveryFresh)
+                HeatmapLegendDot(p.warning, c.recoveryRecovering)
+                HeatmapLegendDot(p.danger, c.recoveryFatigued)
+            } else {
+                HeatmapLegendDot(p.surfaceHighlight, "< MEV")
+                HeatmapLegendDot(p.accent, "MAV")
+                HeatmapLegendDot(p.danger, "> MRV")
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MuscleRecoveryEngine.TRACKED_MUSCLES.forEach { mg ->
+                val st = statuses[mg]
+                val selected = mg == selectedMuscle
+                val dotColor = colorForStatus(st)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) p.accentSoft else p.surfaceElevated)
+                        .border(0.9.dp, if (selected) p.accent else p.lineStrong, RoundedCornerShape(10.dp))
+                        .clickable { selectedMuscle = mg }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                    Text(
+                        text = s.enums.muscleGroup(mg),
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) p.accent else p.ink2
+                    )
+                    if (st != null) {
+                        Text(
+                            text = if (modeIdx == 0) "${st.recoveryPct}%" else BarbellPlateSolver.formatWeightShort(st.effectiveSets7d),
+                            fontSize = 10.sp,
+                            color = p.ink3,
+                            style = ForgeTheme.tabular
+                        )
+                    }
+                }
+            }
+        }
+
+        statuses[selectedMuscle]?.let { st ->
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.surfaceElevated)
+                    .border(0.8.dp, p.lineStrong, RoundedCornerShape(12.dp))
+                    .padding(11.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(s.enums.muscleGroup(st.muscle), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.ink)
+                        Text(
+                            text = c.volumeZoneLabel(st.volumeZone),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = when (st.volumeZone) {
+                                VolumeZone.UNDER_MEV -> p.ink3
+                                VolumeZone.OPTIMAL_MAV -> p.success
+                                VolumeZone.OVER_MRV -> p.danger
+                            }
+                        )
+                    }
+                    Text(
+                        text = c.muscleDetailRecoveryLine(st.recoveryPct, st.hoursSinceTrained),
+                        fontSize = 11.sp,
+                        color = p.ink2,
+                        style = ForgeTheme.tabular
+                    )
+                    Text(
+                        text = c.muscleDetailVolumeLine(
+                            BarbellPlateSolver.formatWeightShort(st.effectiveSets7d),
+                            st.mev.toInt(),
+                            st.mavHigh.toInt(),
+                            st.mrv.toInt()
+                        ),
+                        fontSize = 11.sp,
+                        color = p.ink3,
+                        style = ForgeTheme.tabular
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeatmapLegendDot(color: Color, label: String) {
+    val p = ForgeTheme.palette
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
+        Text(label, fontSize = 10.sp, color = p.ink3)
+    }
+}
+
+@Composable
+fun MuscleImbalanceCard(
+    metrics: List<ImbalanceMetric>,
+    modifier: Modifier = Modifier
+) {
+    val p = ForgeTheme.palette
+    val c = ForgeTheme.strings.coaching
+
+    ForgeCard(modifier = modifier) {
+        Text(c.imbalanceCardTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+        Spacer(Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            metrics.forEach { m ->
+                val (leftLabel, rightLabel) = c.imbalancePairLabels(m.kind)
+                val total = (m.leftSets + m.rightSets).coerceAtLeast(0.01f)
+                val leftFrac = if (m.status == ImbalanceStatus.NO_DATA) 0.5f else (m.leftSets / total).coerceIn(0.08f, 0.92f)
+                val statusColor = when (m.status) {
+                    ImbalanceStatus.BALANCED -> p.success
+                    ImbalanceStatus.NO_DATA -> p.ink3
+                    else -> p.warning
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "$leftLabel: ${BarbellPlateSolver.formatWeightShort(m.leftSets)}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.ink,
+                            style = ForgeTheme.tabular
+                        )
+                        Text(
+                            text = "$rightLabel: ${BarbellPlateSolver.formatWeightShort(m.rightSets)}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.ink,
+                            style = ForgeTheme.tabular
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(p.surfaceElevated),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(leftFrac)
+                                .height(7.dp)
+                                .background(if (m.status == ImbalanceStatus.NO_DATA) p.lineStrong else p.accent)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight((1f - leftFrac).coerceAtLeast(0.08f))
+                                .height(7.dp)
+                                .background(if (m.status == ImbalanceStatus.NO_DATA) p.lineStrong else p.success.copy(alpha = 0.85f))
+                        )
+                    }
+                    Text(
+                        text = c.imbalanceAdvice(m.kind, m.status),
+                        fontSize = 11.sp,
+                        color = statusColor
+                    )
+                }
+            }
+        }
+    }
+}
+
 

@@ -43,9 +43,12 @@ import com.example.forge.data.local.entity.GymProfileEntity
 import com.example.forge.data.preferences.UserPreferences
 import com.example.forge.domain.math.BarbellPlateSolver
 import com.example.forge.domain.math.RtsRpeEngine
+import com.example.forge.domain.math.WeightUnitConverter
 import com.example.forge.domain.model.IntensityMetric
+import com.example.forge.domain.model.WeightUnit
 import com.example.forge.ui.AppViewModel
 import com.example.forge.ui.components.BarbellVisualizerCard
+import com.example.forge.ui.components.ExerciseTimerPane
 import com.example.forge.ui.components.ForgeCard
 import com.example.forge.ui.components.RpePickerBottomSheet
 import com.example.forge.ui.components.SegmentedRow
@@ -63,7 +66,13 @@ fun ToolsScreen(
     modifier: Modifier = Modifier
 ) {
     val s = ForgeTheme.strings
-    var subTab by remember { mutableIntStateOf(0) } // 0 = Plates, 1 = RPE/1RM
+    val unit = prefs.weightUnit
+    val unitLabel = s.weightUnitShort(unit)
+    var subTab by remember { mutableIntStateOf(0) } // 0 = Plates, 1 = RPE/1RM, 2 = Exercise Timers
+
+    val barDisplay = BarbellPlateSolver.formatWeightShort(
+        WeightUnitConverter.displayBarbell(activeGymProfile?.barbellWeightKg ?: 20f, unit)
+    )
 
     Column(
         modifier = modifier
@@ -73,26 +82,28 @@ fun ToolsScreen(
     ) {
         SegmentedRow(
             items = listOf(
-                s.tools.platesTab(BarbellPlateSolver.formatWeightShort(activeGymProfile?.barbellWeightKg ?: 20f)),
-                s.tools.rpeTab
+                s.tools.platesTab("$barDisplay $unitLabel"),
+                s.tools.rpeTab,
+                s.tools.timersTab
             ),
             selectedIndex = subTab,
             onSelect = { subTab = it }
         )
 
-        if (subTab == 0) {
-            PlateCalculatorPane(
+        when (subTab) {
+            0 -> PlateCalculatorPane(
                 vm = vm,
                 gymProfiles = gymProfiles,
                 activeGymProfile = activeGymProfile,
-                exercises = exercises
+                exercises = exercises,
+                weightUnit = unit
             )
-        } else {
-            RpeCalculatorPane(
+            1 -> RpeCalculatorPane(
                 vm = vm,
                 activeGymProfile = activeGymProfile,
                 prefs = prefs
             )
+            else -> ExerciseTimerPane()
         }
     }
 }
@@ -103,18 +114,24 @@ private fun PlateCalculatorPane(
     vm: AppViewModel,
     gymProfiles: List<GymProfileEntity>,
     activeGymProfile: GymProfileEntity?,
-    exercises: List<ExerciseEntity>
+    exercises: List<ExerciseEntity>,
+    weightUnit: WeightUnit
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
+    val unitLabel = s.weightUnitShort(weightUnit)
     val haptics = LocalHapticFeedback.current
-    val bb = activeGymProfile?.barbellWeightKg ?: 20f
-    val step = activeGymProfile?.barbellStepKg ?: 2.5f
-    val plates = remember(activeGymProfile) { vm.parseActivePlates() }
+    val bb = WeightUnitConverter.displayBarbell(activeGymProfile?.barbellWeightKg ?: 20f, weightUnit)
+    val step = WeightUnitConverter.displayStep(activeGymProfile?.barbellStepKg ?: 2.5f, weightUnit)
+    val plates = remember(activeGymProfile, weightUnit) {
+        WeightUnitConverter.platesForUnit(vm.parseActivePlates(), weightUnit)
+    }
 
     var reverseMode by remember { mutableIntStateOf(0) } // 0 = Target Weight -> Plates, 1 = Tap Plates -> Total
-    var weightInput by remember(bb) { mutableStateOf("85") }
-    val manualPlates = remember { mutableStateListOf<Float>() }
+    var weightInput by remember(bb, weightUnit) {
+        mutableStateOf(if (weightUnit == WeightUnit.LB) "185" else "85")
+    }
+    val manualPlates = remember(weightUnit) { mutableStateListOf<Float>() }
 
     val targetW = weightInput.replace(',', '.').toFloatOrNull() ?: bb
     val solved = remember(reverseMode, targetW, bb, plates, manualPlates.toList()) {
@@ -128,8 +145,12 @@ private fun PlateCalculatorPane(
         BarbellPlateSolver.buildWarmupSets(solved.actualTotalKg, bb, step, plates)
     }
 
-    val bench1RM = remember(exercises) { exercises.find { it.id == "bench" }?.let { vm.getEffective1RM(it) } }
-    val squat1RM = remember(exercises) { exercises.find { it.id == "squat" }?.let { vm.getEffective1RM(it) } }
+    val bench1RMDisplay = remember(exercises, weightUnit) {
+        exercises.find { it.id == "bench" }?.let { vm.getEffective1RM(it) }?.let { WeightUnitConverter.toDisplay(it, weightUnit) }
+    }
+    val squat1RMDisplay = remember(exercises, weightUnit) {
+        exercises.find { it.id == "squat" }?.let { vm.getEffective1RM(it) }?.let { WeightUnitConverter.toDisplay(it, weightUnit) }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -204,8 +225,13 @@ private fun PlateCalculatorPane(
                     }
 
                     Spacer(Modifier.height(10.dp))
+                    val presets = if (weightUnit == WeightUnit.LB) {
+                        listOf(95f, 135f, 185f, 205f, 225f, 275f, 315f)
+                    } else {
+                        listOf(40f, 60f, 80f, 85f, 92.5f, 100f, 117.5f, 140f)
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(listOf(40f, 60f, 80f, 85f, 92.5f, 100f, 117.5f, 140f)) { preset ->
+                        items(presets) { preset ->
                             FilterChipBox(
                                 label = BarbellPlateSolver.formatWeightShort(preset),
                                 selected = kotlin.math.abs(targetW - preset) < 0.05f
@@ -224,7 +250,7 @@ private fun PlateCalculatorPane(
                         Column {
                             Text(s.tools.totalBarWeightLabel, fontSize = 11.sp, color = p.ink3)
                             Text(
-                                text = "${BarbellPlateSolver.formatWeightShort(solved.actualTotalKg)} ${s.common.kg}",
+                                text = "${BarbellPlateSolver.formatWeightShort(solved.actualTotalKg)} $unitLabel",
                                 fontSize = 24.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = p.accent,
@@ -261,7 +287,7 @@ private fun PlateCalculatorPane(
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    text = "+${BarbellPlateSolver.formatWeightShort(spec.weightKg)} ${s.common.kg}",
+                                    text = "+${BarbellPlateSolver.formatWeightShort(spec.weightKg)} $unitLabel",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (canAdd) p.ink else p.ink3,
@@ -296,16 +322,16 @@ private fun PlateCalculatorPane(
                 }
 
                 Spacer(Modifier.height(12.dp))
-                BarbellVisualizerCard(plateLoad = solved)
+                BarbellVisualizerCard(plateLoad = solved, weightUnit = weightUnit)
 
-                if (bench1RM != null || squat1RM != null) {
+                if (bench1RMDisplay != null || squat1RMDisplay != null) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        bench1RM?.let {
+                        bench1RMDisplay?.let {
                             val pct = ((solved.actualTotalKg / it) * 100f).roundToInt()
                             Text(s.tools.bench1RmPct(pct), fontSize = 11.sp, color = p.ink2, style = ForgeTheme.tabular)
                         }
-                        squat1RM?.let {
+                        squat1RMDisplay?.let {
                             val pct = ((solved.actualTotalKg / it) * 100f).roundToInt()
                             Text(s.tools.squat1RmPct(pct), fontSize = 11.sp, color = p.ink2, style = ForgeTheme.tabular)
                         }
@@ -316,7 +342,7 @@ private fun PlateCalculatorPane(
 
         item {
             ForgeCard {
-                WarmupSetsList(warmups = warmups)
+                WarmupSetsList(warmups = warmups, weightUnit = weightUnit)
             }
         }
     }
@@ -330,10 +356,12 @@ private fun RpeCalculatorPane(
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
+    val unit = prefs.weightUnit
+    val unitLabel = s.weightUnitShort(unit)
     val showRir = prefs.intensityMetric == IntensityMetric.RIR
-    val step = activeGymProfile?.barbellStepKg ?: 2.5f
+    val step = WeightUnitConverter.displayStep(activeGymProfile?.barbellStepKg ?: 2.5f, unit)
 
-    var calcWeight by remember { mutableStateOf("85") }
+    var calcWeight by remember(unit) { mutableStateOf(if (unit == WeightUnit.LB) "185" else "85") }
     var calcReps by remember { mutableStateOf("8") }
     var calcRpe by remember { mutableStateOf(8.0f) }
     var showRpeSheet by remember { mutableStateOf(false) }
@@ -361,8 +389,9 @@ private fun RpeCalculatorPane(
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(s.tools.weightKgLabel, fontSize = 10.sp, color = p.ink3, modifier = Modifier.padding(bottom = 3.dp))
-                        CompactNumericBox(calcWeight, "85", true, { calcWeight = it }, Modifier.fillMaxWidth())
+                        val wLbl = if (unit == WeightUnit.LB) s.tools.weightKgLabel.replace(s.common.kg, unitLabel) else s.tools.weightKgLabel
+                        Text(wLbl, fontSize = 10.sp, color = p.ink3, modifier = Modifier.padding(bottom = 3.dp))
+                        CompactNumericBox(calcWeight, if (unit == WeightUnit.LB) "185" else "85", true, { calcWeight = it }, Modifier.fillMaxWidth())
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(s.tools.repsLabel, fontSize = 10.sp, color = p.ink3, modifier = Modifier.padding(bottom = 3.dp))
@@ -407,7 +436,7 @@ private fun RpeCalculatorPane(
                         Text(s.tools.pctOf1Rm("$pct"), fontSize = 11.sp, color = p.ink3, style = ForgeTheme.tabular)
                     }
                     Text(
-                        text = e1rm?.let { "${BarbellPlateSolver.formatWeightShort(it)} ${s.common.kg}" } ?: "—",
+                        text = e1rm?.let { "${BarbellPlateSolver.formatWeightShort(it)} $unitLabel" } ?: "—",
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = p.accent,

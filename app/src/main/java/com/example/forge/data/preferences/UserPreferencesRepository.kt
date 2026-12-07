@@ -16,6 +16,7 @@ import com.example.forge.domain.model.Gender
 import com.example.forge.domain.model.IntensityMetric
 import com.example.forge.domain.model.ThemeMode
 import com.example.forge.domain.model.UpdateChannel
+import com.example.forge.domain.model.WeightUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -54,7 +55,9 @@ data class UserPreferences(
     val autoCheckUpdates: Boolean = true,
     val updateChannel: UpdateChannel = UpdateChannel.defaultForVersion(BuildConfig.VERSION_NAME),
     val skippedUpdateTag: String = "",
-    val keepScreenOnDuringWorkout: Boolean = false
+    val keepScreenOnDuringWorkout: Boolean = false,
+    val weightUnit: WeightUnit = WeightUnit.KG,
+    val enableReadinessCheckIn: Boolean = true
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -91,6 +94,8 @@ class UserPreferencesRepository(private val context: Context) {
         val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val WEIGHT_UNIT = stringPreferencesKey("weight_unit")
+        val ENABLE_READINESS_CHECKIN = booleanPreferencesKey("enable_readiness_checkin")
     }
 
     private val defaultChannel = UpdateChannel.defaultForVersion(BuildConfig.VERSION_NAME)
@@ -126,7 +131,9 @@ class UserPreferencesRepository(private val context: Context) {
         autoCheckUpdates = p[Keys.AUTO_CHECK_UPDATES] ?: true,
         updateChannel = enumOr(p[Keys.UPDATE_CHANNEL], defaultChannel),
         skippedUpdateTag = p[Keys.SKIPPED_UPDATE_TAG] ?: "",
-        keepScreenOnDuringWorkout = p[Keys.KEEP_SCREEN_ON] ?: false
+        keepScreenOnDuringWorkout = p[Keys.KEEP_SCREEN_ON] ?: false,
+        weightUnit = enumOr(p[Keys.WEIGHT_UNIT], WeightUnit.KG),
+        enableReadinessCheckIn = p[Keys.ENABLE_READINESS_CHECKIN] ?: true
     )
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map(::fromPrefs)
@@ -166,6 +173,8 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.UPDATE_CHANNEL] = updated.updateChannel.name
             prefs[Keys.SKIPPED_UPDATE_TAG] = updated.skippedUpdateTag
             prefs[Keys.KEEP_SCREEN_ON] = updated.keepScreenOnDuringWorkout
+            prefs[Keys.WEIGHT_UNIT] = updated.weightUnit.name
+            prefs[Keys.ENABLE_READINESS_CHECKIN] = updated.enableReadinessCheckIn
         }
     }
 

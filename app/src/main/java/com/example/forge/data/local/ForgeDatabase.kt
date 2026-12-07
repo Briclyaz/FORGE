@@ -36,7 +36,7 @@ import com.example.forge.data.local.entity.WorkoutSessionEntity
         DailyTrackerEntity::class,
         BodyMeasurementEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -64,6 +64,14 @@ abstract class ForgeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE workout_sessions ADD COLUMN readinessScore INTEGER")
+                db.execSQL("ALTER TABLE workout_sessions ADD COLUMN isDeload INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE programs ADD COLUMN deloadEveryWeeks INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): ForgeDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -71,7 +79,7 @@ abstract class ForgeDatabase : RoomDatabase() {
                     ForgeDatabase::class.java,
                     "forge.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build().also { INSTANCE = it }
             }
         }

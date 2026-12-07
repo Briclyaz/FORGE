@@ -76,6 +76,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.forge.domain.math.BarbellPlateSolver
+import com.example.forge.domain.math.WeightUnitConverter
+import com.example.forge.domain.model.WeightUnit
 import com.example.forge.service.RestTimerState
 import com.example.forge.ui.AppViewModel
 import com.example.forge.ui.UpdateUiState
@@ -264,7 +266,13 @@ private fun ForgeRoot(vm: AppViewModel) {
                                 }
                                 Text(
                                     text = activeGymProfile?.let {
-                                        "${s.gymProfileName(it)} · ${s.nav.barWeightShort(BarbellPlateSolver.formatWeightShort(it.barbellWeightKg))}"
+                                        val barStr = BarbellPlateSolver.formatWeightShort(
+                                            WeightUnitConverter.displayBarbell(it.barbellWeightKg, prefs.weightUnit)
+                                        )
+                                        val barShort = s.nav.barWeightShort(barStr).let { raw ->
+                                            if (prefs.weightUnit == WeightUnit.LB) raw.replace(s.common.kg, s.weightUnitShort(prefs.weightUnit)) else raw
+                                        }
+                                        "${s.gymProfileName(it)} · $barShort"
                                     } ?: s.nav.noGymSelected,
                                     fontSize = 12.sp,
                                     color = p.ink2,

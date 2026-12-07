@@ -123,6 +123,9 @@ interface ProgramDao {
     @Query("UPDATE programs SET isActive = (id = :programId)")
     suspend fun setActiveProgram(programId: String)
 
+    @Query("UPDATE programs SET deloadEveryWeeks = :weeks WHERE id = :programId")
+    suspend fun updateDeloadEveryWeeks(programId: String, weeks: Int)
+
     @Query("DELETE FROM programs WHERE id = :programId")
     suspend fun deleteProgram(programId: String)
 

@@ -127,3 +127,17 @@ enum class UpdateChannel {
             ) BETA else STABLE
     }
 }
+
+@Serializable
+enum class WeightUnit {
+    KG,
+    LB
+}
+
+enum class ExerciseTimerMode {
+    STOPWATCH,
+    COUNTDOWN,
+    EMOM,
+    TABATA,
+    AMRAP
+}

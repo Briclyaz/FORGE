@@ -32,6 +32,7 @@ import com.example.forge.domain.model.ProgressionType
 import com.example.forge.domain.model.SetType
 import com.example.forge.domain.model.SplitType
 import com.example.forge.domain.model.WeightMode
+import com.example.forge.domain.model.WeightUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -157,7 +158,11 @@ class GymRepository(
         programDayId: String,
         title: String,
         templates: List<TemplateExerciseEntity>,
-        gymProfile: GymProfileEntity?
+        gymProfile: GymProfileEntity?,
+        isDeload: Boolean = false,
+        readinessScore: Int? = null,
+        weightMultiplier: Float = 1.0f,
+        rpeDelta: Float = 0f
     ): String {
         val existingActive = workoutDao.observeActiveSession().first()
         if (existingActive != null) {
@@ -173,14 +178,25 @@ class GymRepository(
                 title = title,
                 startedAt = System.currentTimeMillis(),
                 isCompleted = false,
-                gymProfileId = gymProfile?.id
+                gymProfileId = gymProfile?.id,
+                readinessScore = readinessScore,
+                isDeload = isDeload
             )
         )
+
+        val effectiveMult = if (isDeload) 0.85f else weightMultiplier.coerceIn(0.6f, 1.1f)
 
         val sortedTemplates = templates.sortedBy { it.orderIndex }
         for ((idx, tpl) in sortedTemplates.withIndex()) {
             val ex = allExMap[tpl.exerciseId] ?: continue
             val seId = UUID.randomUUID().toString()
+            val adjustedTargetRpe = tpl.targetRpe?.let { base ->
+                when {
+                    isDeload -> base.coerceAtMost(7.0f)
+                    rpeDelta != 0f -> (base + rpeDelta).coerceIn(6.0f, 10.0f)
+                    else -> base
+                }
+            }
             workoutDao.upsertSessionExercise(
                 SessionExerciseEntity(
                     id = seId,
@@ -190,7 +206,7 @@ class GymRepository(
                     supersetGroupId = tpl.supersetGroupId,
                     blockLabel = tpl.blockLabel,
                     restSeconds = tpl.restSeconds,
-                    targetRpe = tpl.targetRpe,
+                    targetRpe = adjustedTargetRpe,
                     targetRepMin = tpl.repMin,
                     targetRepMax = tpl.repMax,
                     progressionType = tpl.progressionType,
@@ -199,7 +215,7 @@ class GymRepository(
             )
 
             val prevSets = getPreviousWorkingSets(ex.id)
-            val step = resolveEffectiveStepKg(ex, gymProfile)
+            val step = resolveEffectiveStepKg(ex, gymProfile).coerceAtLeast(0.5f)
             val e1rm = resolveOneRepMax(ex, allExMap)
             val minBarW = if (ex.equipment == EquipmentType.BARBELL || ex.equipment == EquipmentType.SMITH) {
                 resolveEffectiveBarbellKg(ex, gymProfile)
@@ -211,31 +227,46 @@ class GymRepository(
                     previousWorkingSets = prevSets.map { HistoricalSetSample(it.weightKg, it.reps, it.rpe) },
                     repMin = tpl.repMin,
                     repMax = tpl.repMax,
-                    targetRpe = tpl.targetRpe,
+                    targetRpe = adjustedTargetRpe,
                     stepKg = step,
                     progressionType = tpl.progressionType,
                     derivedOneRepMax = e1rm
                 )
             } else null
 
-            val suggestedWeight: Float = when {
+            val rawSuggestedWeight: Float = when {
                 tpl.overrideWeightKg != null -> tpl.overrideWeightKg
                 ex.weightMode == WeightMode.CARDIO -> 0f
                 progressionRec != null -> progressionRec.suggestedWeightKg.coerceIn(minBarW, maxDbW)
-                e1rm != null && tpl.targetRpe != null -> {
-                    RtsRpeEngine.recommendWeight(e1rm, tpl.repMin, tpl.targetRpe, step, minBarW, maxDbW)
+                e1rm != null && adjustedTargetRpe != null -> {
+                    RtsRpeEngine.recommendWeight(e1rm, tpl.repMin, adjustedTargetRpe, step, minBarW, maxDbW)
                 }
                 else -> 0f
             }
 
-            val suggestedReps: Int = progressionRec?.suggestedReps ?: tpl.repMin
+            val adjustedWeight: Float = if (rawSuggestedWeight > 0f && effectiveMult != 1.0f && ex.weightMode != WeightMode.CARDIO) {
+                val scaled = (kotlin.math.round((rawSuggestedWeight * effectiveMult) / step) * step)
+                scaled.coerceIn(minBarW, maxDbW)
+            } else {
+                rawSuggestedWeight
+            }
 
-            val sets = (0 until tpl.targetSets.coerceAtLeast(1)).map { setIdx ->
+            val suggestedReps: Int = progressionRec?.suggestedReps ?: tpl.repMin
+            val setCount = if (isDeload && ex.weightMode != WeightMode.CARDIO && tpl.targetSets >= 3) {
+                maxOf(2, kotlin.math.round(tpl.targetSets * 0.6f).toInt())
+            } else {
+                tpl.targetSets.coerceAtLeast(1)
+            }
+
+            val sets = (0 until setCount).map { setIdx ->
                 val prevForSet = prevSets.getOrNull(setIdx)
                 val initialW = when {
-                    tpl.overrideWeightKg != null -> tpl.overrideWeightKg
-                    suggestedWeight > 0f -> suggestedWeight
-                    prevForSet != null -> prevForSet.weightKg
+                    adjustedWeight > 0f -> adjustedWeight
+                    prevForSet != null -> {
+                        if (effectiveMult != 1.0f && prevForSet.weightKg > 0f) {
+                            (kotlin.math.round((prevForSet.weightKg * effectiveMult) / step) * step).coerceIn(minBarW, maxDbW)
+                        } else prevForSet.weightKg
+                    }
                     else -> 0f
                 }
                 val initialReps = if (progressionRec != null) {
@@ -260,7 +291,12 @@ class GymRepository(
         return sessionId
     }
 
-    suspend fun startEmptySession(title: String = "Свободная тренировка", gymProfileId: String? = null): String {
+    suspend fun startEmptySession(
+        title: String = "Свободная тренировка",
+        gymProfileId: String? = null,
+        isDeload: Boolean = false,
+        readinessScore: Int? = null
+    ): String {
         val existingActive = workoutDao.observeActiveSession().first()
         if (existingActive != null) {
             workoutDao.completeSession(existingActive.session.id, System.currentTimeMillis())
@@ -272,7 +308,9 @@ class GymRepository(
                 title = title,
                 startedAt = System.currentTimeMillis(),
                 isCompleted = false,
-                gymProfileId = gymProfileId
+                gymProfileId = gymProfileId,
+                readinessScore = readinessScore,
+                isDeload = isDeload
             )
         )
         return sessionId
@@ -564,6 +602,7 @@ class GymRepository(
     suspend fun updateBaseCoef(id: String, coef: Float) = exerciseDao.updateBaseCoef(id, coef)
 
     suspend fun setActiveProgram(programId: String) = programDao.setActiveProgram(programId)
+    suspend fun updateProgramDeloadEveryWeeks(programId: String, weeks: Int) = programDao.updateDeloadEveryWeeks(programId, weeks)
     suspend fun saveProgram(program: ProgramEntity) = programDao.upsertProgram(program)
     suspend fun deleteProgram(programId: String) = programDao.deleteProgram(programId)
 
@@ -724,7 +763,10 @@ class GymRepository(
         trackerDao.upsertMeasurements(payload.bodyMeasurements)
     }
 
-    suspend fun createXlsxExportBytes(language: AppLanguage = AppLanguage.RU): ByteArray {
+    suspend fun createXlsxExportBytes(
+        language: AppLanguage = AppLanguage.RU,
+        weightUnit: WeightUnit = WeightUnit.KG
+    ): ByteArray {
         val exMap = exerciseDao.getAll().associateBy { it.id }
         return ExportEngine.buildXlsxBytes(
             sessions = workoutDao.getAllSessions(),
@@ -733,7 +775,8 @@ class GymRepository(
             exercisesById = exMap,
             trackerDays = trackerDao.getAllDays(),
             measurements = trackerDao.getAllMeasurements(),
-            language = language
+            language = language,
+            weightUnit = weightUnit
         )
     }
 

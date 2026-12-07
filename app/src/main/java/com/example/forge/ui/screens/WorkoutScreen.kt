@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AvTimer
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -88,21 +89,26 @@ import com.example.forge.domain.math.AutoregulationAction
 import com.example.forge.domain.math.BarbellPlateSolver
 import com.example.forge.domain.math.ExerciseSimilarityEngine
 import com.example.forge.domain.math.HistoricalSetSample
+import com.example.forge.domain.math.MuscleRecoveryEngine
 import com.example.forge.domain.math.PlateSpec
 import com.example.forge.domain.math.ProgressionEngine
 import com.example.forge.domain.math.RtsRpeEngine
+import com.example.forge.domain.math.WeightUnitConverter
 import com.example.forge.domain.model.EquipmentType
 import com.example.forge.domain.model.IntensityMetric
 import com.example.forge.domain.model.MuscleGroup
 import com.example.forge.domain.model.SetType
 import com.example.forge.domain.model.WeightMode
+import com.example.forge.domain.model.WeightUnit
 import com.example.forge.ui.AppViewModel
 import com.example.forge.ui.WorkoutFinishSummary
 import com.example.forge.ui.components.BarbellVisualizerCard
 import com.example.forge.ui.components.ExerciseTechniqueBottomSheet
+import com.example.forge.ui.components.ExerciseTimerBottomSheet
 import com.example.forge.ui.components.GymKeypadBottomSheet
 import com.example.forge.ui.components.MotionSpecs
 import com.example.forge.ui.components.ForgeCard
+import com.example.forge.ui.components.ReadinessCheckInDialog
 import com.example.forge.ui.components.RpePickerBottomSheet
 import com.example.forge.ui.components.WarmupSetsList
 import com.example.forge.ui.components.pressBounce
@@ -126,6 +132,9 @@ fun WorkoutScreen(
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
 
+    val unit = prefs.weightUnit
+    val unitLabel = s.weightUnitShort(unit)
+
     if (finishSummary != null) {
         AlertDialog(
             onDismissRequest = { vm.dismissFinishSummary() },
@@ -142,7 +151,10 @@ fun WorkoutScreen(
                     ) {
                         SummaryStat(s.workout.statTime, "${finishSummary.durationMinutes} ${s.common.minShort}")
                         SummaryStat(s.workout.statSets, "${finishSummary.completedSets}")
-                        SummaryStat(s.workout.statTonnage, "${finishSummary.totalTonnageKg} ${s.common.kg}")
+                        SummaryStat(
+                            s.workout.statTonnage,
+                            "${WeightUnitConverter.formatTonnage(finishSummary.totalTonnageKg, unit)} $unitLabel"
+                        )
                     }
                     if (finishSummary.newPrCount > 0) {
                         Box(
@@ -190,8 +202,16 @@ fun WorkoutScreen(
             PreWorkoutDashboard(
                 activeProgram = activeProgram,
                 completedSessions = completedSessions,
-                onStartDay = { vm.startDayWorkout(it) },
-                onStartEmpty = { vm.startEmptyWorkout() },
+                prefs = prefs,
+                onStartDay = { day, isDeload, readiness, weightMult, rpeDelta ->
+                    vm.startDayWorkout(day, isDeload, readiness, weightMult, rpeDelta)
+                },
+                onStartEmpty = { isDeload, readiness ->
+                    vm.startEmptyWorkout(isDeload, readiness)
+                },
+                onUpdateDeloadWeeks = { progId, weeks ->
+                    vm.updateProgramDeloadEveryWeeks(progId, weeks)
+                },
                 onOpenWizard = { vm.openPlanWizard() },
                 onOpenPrograms = onOpenProgramsTab,
                 modifier = modifier
@@ -218,20 +238,56 @@ private fun SummaryStat(label: String, value: String) {
     }
 }
 
+private sealed interface PendingWorkoutStart {
+    data class ProgramDay(val day: ProgramDayWithExercises, val isDeload: Boolean) : PendingWorkoutStart
+    data class Empty(val isDeload: Boolean) : PendingWorkoutStart
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PreWorkoutDashboard(
     activeProgram: ProgramWithDays?,
     completedSessions: List<WorkoutSessionWithDetails>,
-    onStartDay: (ProgramDayWithExercises) -> Unit,
-    onStartEmpty: () -> Unit,
+    prefs: UserPreferences,
+    onStartDay: (ProgramDayWithExercises, Boolean, Int?, Float, Float) -> Unit,
+    onStartEmpty: (Boolean, Int?) -> Unit,
+    onUpdateDeloadWeeks: (String, Int) -> Unit,
     onOpenWizard: () -> Unit,
     onOpenPrograms: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
-    var selectedWeek by remember(activeProgram?.program?.id) { mutableIntStateOf(1) }
+    val c = s.coaching
+    val unit = prefs.weightUnit
+    val unitLabel = s.weightUnitShort(unit)
+
+    val mesocycle = remember(activeProgram, completedSessions) {
+        MuscleRecoveryEngine.analyzeMesocycle(activeProgram, completedSessions)
+    }
+    var selectedWeek by remember(activeProgram?.program?.id, mesocycle.currentWeek) {
+        mutableIntStateOf(mesocycle.currentWeek)
+    }
+    var deloadMode by remember(activeProgram?.program?.id, mesocycle.deloadRecommended) {
+        mutableStateOf(mesocycle.deloadRecommended)
+    }
+    var pendingStart by remember { mutableStateOf<PendingWorkoutStart?>(null) }
+
+    fun triggerDayStart(day: ProgramDayWithExercises) {
+        if (prefs.enableReadinessCheckIn) {
+            pendingStart = PendingWorkoutStart.ProgramDay(day, deloadMode)
+        } else {
+            onStartDay(day, deloadMode, null, 1.0f, 0f)
+        }
+    }
+
+    fun triggerEmptyStart() {
+        if (prefs.enableReadinessCheckIn) {
+            pendingStart = PendingWorkoutStart.Empty(deloadMode)
+        } else {
+            onStartEmpty(deloadMode, null)
+        }
+    }
 
     val now = System.currentTimeMillis()
     val sevenDaysAgo = now - 7L * 24 * 3600 * 1000L
@@ -250,25 +306,14 @@ private fun PreWorkoutDashboard(
         }.toInt()
     }
 
-    val allProgramDaysSorted = remember(activeProgram) {
-        activeProgram?.days?.sortedWith(compareBy({ it.day.weekNumber }, { it.day.dayOrder })).orEmpty()
-    }
-    val lastCompletedDayId = completedSessions.firstOrNull()?.session?.programDayId
-    val suggestedHeroDay = remember(allProgramDaysSorted, lastCompletedDayId) {
-        if (allProgramDaysSorted.isEmpty()) null
-        else {
-            val lastIdx = allProgramDaysSorted.indexOfFirst { it.day.id == lastCompletedDayId }
-            if (lastIdx >= 0 && lastIdx + 1 < allProgramDaysSorted.size) allProgramDaysSorted[lastIdx + 1]
-            else allProgramDaysSorted.first()
-        }
-    }
+    val suggestedHeroDay = mesocycle.nextSuggestedDay
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Hero Card: Next Recommended Workout
+        // Hero Card: Next Recommended Workout + Mesocycle + Deload
         if (suggestedHeroDay != null) {
             item {
                 val heroMuscles = suggestedHeroDay.exercises
@@ -276,6 +321,9 @@ private fun PreWorkoutDashboard(
                     .distinct()
                     .take(4)
                 val totalSets = suggestedHeroDay.exercises.sumOf { it.template.targetSets }
+                val cycleProgress = if (mesocycle.totalDaysInCycle > 0) {
+                    (mesocycle.completedDayIdsInCycle.size.toFloat() / mesocycle.totalDaysInCycle.toFloat()).coerceIn(0f, 1f)
+                } else 0f
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -283,7 +331,12 @@ private fun PreWorkoutDashboard(
                     color = p.surface,
                     border = BorderStroke(
                         1.dp,
-                        Brush.verticalGradient(listOf(p.accent.copy(alpha = 0.7f), p.line))
+                        Brush.verticalGradient(
+                            listOf(
+                                (if (deloadMode) p.warning else p.accent).copy(alpha = 0.7f),
+                                p.line
+                            )
+                        )
                     )
                 ) {
                     Box(
@@ -291,7 +344,10 @@ private fun PreWorkoutDashboard(
                             .fillMaxWidth()
                             .background(
                                 Brush.radialGradient(
-                                    colors = listOf(p.accent.copy(alpha = 0.16f), Color.Transparent),
+                                    colors = listOf(
+                                        (if (deloadMode) p.warning else p.accent).copy(alpha = 0.16f),
+                                        Color.Transparent
+                                    ),
                                     radius = 520f
                                 )
                             )
@@ -303,16 +359,31 @@ private fun PreWorkoutDashboard(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = s.workout.todayInGymHeader(
-                                        suggestedHeroDay.day.weekNumber,
-                                        s.dayCodeDisplay(suggestedHeroDay.day.code)
-                                    ),
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = p.accent
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = s.workout.todayInGymHeader(
+                                            suggestedHeroDay.day.weekNumber,
+                                            s.dayCodeDisplay(suggestedHeroDay.day.code)
+                                        ),
+                                        fontSize = 10.sp,
+                                        letterSpacing = 0.9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (deloadMode) p.warning else p.accent
+                                    )
+                                    if (deloadMode) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(p.warning.copy(alpha = 0.2f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(c.deloadBadge, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = p.warning)
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = s.workout.exercisesSetsCount(suggestedHeroDay.exercises.size, totalSets),
                                     fontSize = 11.sp,
@@ -327,6 +398,56 @@ private fun PreWorkoutDashboard(
                                 fontWeight = FontWeight.Bold,
                                 color = p.ink
                             )
+
+                            // Mesocycle progress bar
+                            if (mesocycle.totalDaysInCycle > 0) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = c.mesocycleProgressLine(
+                                            mesocycle.currentWeek,
+                                            mesocycle.totalWeeks,
+                                            mesocycle.completedDayIdsInCycle.size,
+                                            mesocycle.totalDaysInCycle
+                                        ),
+                                        fontSize = 11.sp,
+                                        color = p.ink3,
+                                        style = ForgeTheme.tabular
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(p.surfaceElevated)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(cycleProgress.coerceAtLeast(0.03f))
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(if (deloadMode) p.warning else p.accent)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (mesocycle.deloadRecommended) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(p.warning.copy(alpha = 0.14f))
+                                        .border(0.8.dp, p.warning.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = c.deloadRecommendedBanner,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = p.warning
+                                    )
+                                }
+                            }
 
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -345,13 +466,53 @@ private fun PreWorkoutDashboard(
                                 }
                             }
 
+                            // Deload toggle row
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (deloadMode) p.warning.copy(alpha = 0.14f) else p.surfaceElevated)
+                                    .border(0.8.dp, if (deloadMode) p.warning else p.lineStrong, RoundedCornerShape(12.dp))
+                                    .clickable { deloadMode = !deloadMode }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = c.deloadToggleLabel,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (deloadMode) p.warning else p.ink
+                                    )
+                                    Text(c.deloadToggleHint, fontSize = 10.sp, color = p.ink3)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (deloadMode) p.warning else p.surface)
+                                        .border(0.8.dp, if (deloadMode) p.warning else p.lineStrong, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (deloadMode) s.common.yes else s.common.no,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (deloadMode) p.onAccent else p.ink3
+                                    )
+                                }
+                            }
+
                             Button(
-                                onClick = { onStartDay(suggestedHeroDay) },
+                                onClick = { triggerDayStart(suggestedHeroDay) },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp),
                                 shape = RoundedCornerShape(15.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (deloadMode) p.warning else p.accent,
+                                    contentColor = p.onAccent
+                                )
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -373,13 +534,19 @@ private fun PreWorkoutDashboard(
                     Text(s.workout.last7DaysHeader, fontSize = 10.sp, letterSpacing = 0.8.sp, color = p.ink3, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(4.dp))
                     Text(s.workout.workoutsCount(weekSessions.size), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.ink, style = ForgeTheme.tabular)
-                    Text("$weekTonnage ${s.common.kg}", fontSize = 12.sp, color = p.accent, fontWeight = FontWeight.SemiBold, style = ForgeTheme.tabular)
+                    Text(
+                        text = "${WeightUnitConverter.formatTonnage(weekTonnage, unit)} $unitLabel",
+                        fontSize = 12.sp,
+                        color = p.accent,
+                        fontWeight = FontWeight.SemiBold,
+                        style = ForgeTheme.tabular
+                    )
                 }
 
                 ForgeCard(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { onStartEmpty() }
+                        .clickable { triggerEmptyStart() }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -397,28 +564,46 @@ private fun PreWorkoutDashboard(
 
         if (activeProgram != null) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(s.workout.programHeader, fontSize = 10.sp, letterSpacing = 0.8.sp, color = p.ink3, fontWeight = FontWeight.Bold)
-                        Text(s.programName(activeProgram.program), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(p.accentSoft)
-                                .border(0.8.dp, p.accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                .clickable { onOpenWizard() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text(s.workout.planWizardBtn, color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(s.workout.programHeader, fontSize = 10.sp, letterSpacing = 0.8.sp, color = p.ink3, fontWeight = FontWeight.Bold)
+                            Text(s.programName(activeProgram.program), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
                         }
-                        TextButton(onClick = onOpenPrograms, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                            Text(s.workout.switchProgramBtn, color = p.ink2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(p.accentSoft)
+                                    .border(0.8.dp, p.accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                    .clickable { onOpenWizard() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(s.workout.planWizardBtn, color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(onClick = onOpenPrograms, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                Text(s.workout.switchProgramBtn, color = p.ink2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    // Auto-Deload schedule selector chips
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item {
+                            Text(c.deloadScheduleLabel, fontSize = 10.sp, color = p.ink3, modifier = Modifier.padding(end = 2.dp))
+                        }
+                        items(listOf(0, 4, 5, 6)) { wks ->
+                            val label = if (wks == 0) c.deloadScheduleManual else c.deloadScheduleEveryNWeeks(wks)
+                            FilterChipBox(label, activeProgram.program.deloadEveryWeeks == wks) {
+                                onUpdateDeloadWeeks(activeProgram.program.id, wks)
+                            }
                         }
                     }
                 }
@@ -454,20 +639,36 @@ private fun PreWorkoutDashboard(
                 .sortedBy { it.day.dayOrder }
 
             items(weekDays, key = { it.day.id }) { dayItem ->
-                ForgeCard {
+                val isDoneInCycle = dayItem.day.id in mesocycle.completedDayIdsInCycle
+                ForgeCard(borderColor = if (isDoneInCycle) p.success.copy(alpha = 0.45f) else null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = s.workout.dayPrefix(s.dayCodeDisplay(dayItem.day.code)),
-                                fontSize = 10.sp,
-                                letterSpacing = 0.8.sp,
-                                color = p.accent,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = s.workout.dayPrefix(s.dayCodeDisplay(dayItem.day.code)),
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.8.sp,
+                                    color = p.accent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (isDoneInCycle) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(p.success.copy(alpha = 0.16f))
+                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    ) {
+                                        Text("✓ ${c.dayCompletedBadge}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = p.success)
+                                    }
+                                }
+                            }
                             Text(
                                 text = s.programDayTitle(dayItem.day),
                                 fontSize = 15.sp,
@@ -476,7 +677,7 @@ private fun PreWorkoutDashboard(
                             )
                         }
                         Button(
-                            onClick = { onStartDay(dayItem) },
+                            onClick = { triggerDayStart(dayItem) },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = p.surfaceElevated, contentColor = p.ink),
                             border = BorderStroke(1.dp, p.lineStrong),
@@ -510,6 +711,30 @@ private fun PreWorkoutDashboard(
             }
         }
     }
+
+    pendingStart?.let { pending ->
+        val initDeload = when (pending) {
+            is PendingWorkoutStart.ProgramDay -> pending.isDeload
+            is PendingWorkoutStart.Empty -> pending.isDeload
+        }
+        ReadinessCheckInDialog(
+            initialDeload = initDeload,
+            onConfirm = { choice ->
+                when (pending) {
+                    is PendingWorkoutStart.ProgramDay -> onStartDay(
+                        pending.day,
+                        choice.isDeload,
+                        choice.readinessScore,
+                        choice.weightMultiplier,
+                        choice.rpeDelta
+                    )
+                    is PendingWorkoutStart.Empty -> onStartEmpty(choice.isDeload, choice.readinessScore)
+                }
+                pendingStart = null
+            },
+            onDismiss = { pendingStart = null }
+        )
+    }
 }
 
 private data class KeypadTarget(
@@ -542,6 +767,7 @@ private fun ActiveWorkoutView(
     var techniqueExercise by remember { mutableStateOf<ExerciseEntity?>(null) }
     var showSessionNotesDialog by remember { mutableStateOf(false) }
     var notesTarget by remember { mutableStateOf<SessionExerciseWithDetails?>(null) }
+    var showExerciseTimerSheet by remember { mutableStateOf(false) }
 
     val sortedExercises = remember(session) {
         session.exercises.sortedBy { it.sessionExercise.orderIndex }
@@ -559,6 +785,8 @@ private fun ActiveWorkoutView(
     }.toInt()
 
     val showRir = prefs.intensityMetric == IntensityMetric.RIR
+    val weightUnit = prefs.weightUnit
+    val unitLabel = s.weightUnitShort(weightUnit)
 
     Column(modifier = modifier.fillMaxSize()) {
         ActiveSessionTelemetryBar(
@@ -567,8 +795,12 @@ private fun ActiveWorkoutView(
             title = session.session.title,
             doneSets = doneSets,
             totalSets = totalSets,
-            totalTonnage = totalTonnage,
+            totalTonnageKg = totalTonnage,
+            weightUnit = weightUnit,
+            isDeload = session.session.isDeload,
+            readinessScore = session.session.readinessScore,
             hasNotes = session.session.notes.isNotBlank(),
+            onOpenExerciseTimer = { showExerciseTimerSheet = true },
             onOpenNotes = { showSessionNotesDialog = true },
             onDiscard = { showDiscardConfirm = true },
             onFinish = { vm.finishActiveWorkout() }
@@ -594,6 +826,7 @@ private fun ActiveWorkoutView(
                     availablePlates = plates,
                     derivedOneRepMax = eff1rm,
                     showRir = showRir,
+                    weightUnit = weightUnit,
                     canMoveUp = idx > 0,
                     canMoveDown = idx < sortedExercises.lastIndex,
                     onMoveUp = { vm.moveSessionExercise(idx, -1) },
@@ -648,13 +881,13 @@ private fun ActiveWorkoutView(
         val exTitle = s.exerciseName(target.sessionExercise.exercise)
         GymKeypadBottomSheet(
             title = if (target.isWeight) s.workout.keypadWeightTitle(exTitle) else s.workout.keypadRepsTitle(exTitle),
-            initialValue = if (target.isWeight) setLog.weightKg else setLog.reps.toFloat(),
+            initialValue = if (target.isWeight) WeightUnitConverter.toDisplay(setLog.weightKg, weightUnit) else setLog.reps.toFloat(),
             isDecimal = target.isWeight,
-            unitSuffix = if (target.isWeight) s.common.kg else s.common.repsShort,
-            stepDelta = target.stepKg,
+            unitSuffix = if (target.isWeight) unitLabel else s.common.repsShort,
+            stepDelta = if (target.isWeight) WeightUnitConverter.displayStep(target.stepKg, weightUnit) else 1f,
             onConfirm = { newVal ->
                 val updated = if (target.isWeight) {
-                    setLog.copy(weightKg = newVal)
+                    setLog.copy(weightKg = WeightUnitConverter.fromDisplay(newVal, weightUnit))
                 } else {
                     setLog.copy(reps = newVal.toInt().coerceAtLeast(0))
                 }
@@ -723,8 +956,13 @@ private fun ActiveWorkoutView(
             stepKg = stepKg,
             availablePlates = plates,
             exerciseName = s.exerciseName(ex),
+            weightUnit = weightUnit,
             onDismiss = { barbellSheetData = null }
         )
+    }
+
+    if (showExerciseTimerSheet) {
+        ExerciseTimerBottomSheet(onDismiss = { showExerciseTimerSheet = false })
     }
 
     techniqueExercise?.let { ex ->
@@ -852,6 +1090,7 @@ private fun ActiveExerciseCard(
     availablePlates: List<PlateSpec>,
     derivedOneRepMax: Float?,
     showRir: Boolean,
+    weightUnit: WeightUnit,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     onMoveUp: () -> Unit,
@@ -870,6 +1109,7 @@ private fun ActiveExerciseCard(
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
+    val unitLabel = s.weightUnitShort(weightUnit)
     val ex = item.exercise
     val se = item.sessionExercise
     val sortedSets = item.sets.sortedBy { it.setIndex }
@@ -880,8 +1120,13 @@ private fun ActiveExerciseCard(
     val hasWarmupAlready = sortedSets.any { it.setType == SetType.WARMUP }
 
     val activeRefWeight = sortedSets.lastOrNull { it.weightKg > 0f }?.weightKg ?: barbellWeightKg
-    val plateSummary = remember(activeRefWeight, barbellWeightKg, availablePlates) {
-        if (isBarbell) BarbellPlateSolver.solveForTotalWeight(activeRefWeight, barbellWeightKg, availablePlates) else null
+    val plateSummary = remember(activeRefWeight, barbellWeightKg, availablePlates, weightUnit) {
+        if (isBarbell) {
+            val dispW = WeightUnitConverter.toDisplay(activeRefWeight, weightUnit)
+            val dispBar = WeightUnitConverter.displayBarbell(barbellWeightKg, weightUnit)
+            val dispPlates = WeightUnitConverter.platesForUnit(availablePlates, weightUnit)
+            BarbellPlateSolver.solveForTotalWeight(dispW, dispBar, dispPlates)
+        } else null
     }
     val progressionRec = remember(previousSets, se.targetRepMin, se.targetRepMax, se.targetRpe, stepKg, se.progressionType, derivedOneRepMax) {
         if (ex.weightMode != WeightMode.CARDIO && previousSets.isNotEmpty()) {
@@ -973,11 +1218,17 @@ private fun ActiveExerciseCard(
                 }
                 if (progressionRec != null) {
                     val weightStr = if (progressionRec.suggestedWeightKg > 0f) {
-                        BarbellPlateSolver.formatWeightShort(progressionRec.suggestedWeightKg)
+                        WeightUnitConverter.formatValue(progressionRec.suggestedWeightKg, weightUnit)
                     } else ""
-                    val reasonText = s.progressionReason(progressionRec, BarbellPlateSolver.formatWeightShort(stepKg))
+                    val dispStepStr = BarbellPlateSolver.formatWeightShort(WeightUnitConverter.displayStep(stepKg, weightUnit))
+                    val reasonText = s.progressionReason(progressionRec, dispStepStr).let { raw ->
+                        if (weightUnit == WeightUnit.LB) raw.replace(s.common.kg, unitLabel) else raw
+                    }
+                    val badgeTxt = s.workout.progressionTargetBadge(weightStr, progressionRec.suggestedReps, reasonText).let { raw ->
+                        if (weightUnit == WeightUnit.LB) raw.replace(s.common.kg, unitLabel) else raw
+                    }
                     Text(
-                        text = s.workout.progressionTargetBadge(weightStr, progressionRec.suggestedReps, reasonText),
+                        text = badgeTxt,
                         fontSize = 11.sp,
                         color = p.success,
                         fontWeight = FontWeight.Medium,
@@ -1001,6 +1252,7 @@ private fun ActiveExerciseCard(
                             Text(
                                 text = if (plateSummary.perSideKg > 0f)
                                     s.workout.perSideShort(BarbellPlateSolver.formatWeightShort(plateSummary.perSideKg))
+                                        .let { if (weightUnit == WeightUnit.LB) it.replace(s.common.kg, unitLabel) else it }
                                 else s.plate.emptyBarShort,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1053,7 +1305,7 @@ private fun ActiveExerciseCard(
             ) {
                 Text(s.workout.colSet, fontSize = 10.sp, color = p.ink3, modifier = Modifier.width(32.dp), textAlign = TextAlign.Center)
                 Text(s.workout.colPrev, fontSize = 10.sp, color = p.ink3, modifier = Modifier.weight(0.24f), textAlign = TextAlign.Center)
-                Text(s.workout.colKg, fontSize = 10.sp, color = p.ink3, modifier = Modifier.weight(0.26f), textAlign = TextAlign.Center)
+                Text(unitLabel.uppercase(), fontSize = 10.sp, color = p.ink3, modifier = Modifier.weight(0.26f), textAlign = TextAlign.Center)
                 Text(s.workout.colReps, fontSize = 10.sp, color = p.ink3, modifier = Modifier.weight(0.18f), textAlign = TextAlign.Center)
                 Text(if (showRir) "RIR" else "RPE", fontSize = 10.sp, color = p.ink3, modifier = Modifier.weight(0.18f), textAlign = TextAlign.Center)
                 Spacer(Modifier.width(42.dp))
@@ -1083,6 +1335,7 @@ private fun ActiveExerciseCard(
                         isActiveFocus = setLog.id == firstIncompleteId,
                         prevSet = prev,
                         showRir = showRir,
+                        weightUnit = weightUnit,
                         onUpdate = onUpdateSet,
                         onOpenWeightKeypad = { onOpenWeightKeypad(setLog) },
                         onOpenRepsKeypad = { onOpenRepsKeypad(setLog) },
@@ -1124,8 +1377,10 @@ private fun ActiveExerciseCard(
                         Spacer(Modifier.width(1.dp))
                     }
                     if (e1rm != null) {
+                        val e1Txt = s.workout.e1rmPrefix(WeightUnitConverter.formatValue(e1rm, weightUnit))
+                            .let { if (weightUnit == WeightUnit.LB) it.replace(s.common.kg, unitLabel) else it }
                         Text(
-                            text = s.workout.e1rmPrefix(BarbellPlateSolver.formatWeightShort(e1rm)),
+                            text = e1Txt,
                             fontSize = 12.sp,
                             color = p.ink2,
                             fontWeight = FontWeight.SemiBold,
@@ -1180,6 +1435,7 @@ private fun SetLogRow(
     isActiveFocus: Boolean,
     prevSet: SetLogEntity?,
     showRir: Boolean,
+    weightUnit: WeightUnit,
     onUpdate: (SetLogEntity, Boolean) -> Unit,
     onOpenWeightKeypad: () -> Unit,
     onOpenRepsKeypad: () -> Unit,
@@ -1232,7 +1488,7 @@ private fun SetLogRow(
         }
 
         val prevLabel = if (prevSet != null && prevSet.weightKg > 0f) {
-            "${BarbellPlateSolver.formatWeightShort(prevSet.weightKg)}×${prevSet.reps}"
+            "${WeightUnitConverter.formatValue(prevSet.weightKg, weightUnit)}×${prevSet.reps}"
         } else "—"
         Box(
             modifier = Modifier
@@ -1262,7 +1518,7 @@ private fun SetLogRow(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = if (setLog.weightKg > 0f) BarbellPlateSolver.formatWeightShort(setLog.weightKg) else "0",
+                text = if (setLog.weightKg > 0f) WeightUnitConverter.formatValue(setLog.weightKg, weightUnit) else "0",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (setLog.weightKg > 0f) p.ink else p.ink3,
@@ -1369,14 +1625,19 @@ private fun ActiveSessionTelemetryBar(
     title: String,
     doneSets: Int,
     totalSets: Int,
-    totalTonnage: Int,
+    totalTonnageKg: Int,
+    weightUnit: WeightUnit,
+    isDeload: Boolean,
+    readinessScore: Int?,
     hasNotes: Boolean,
+    onOpenExerciseTimer: () -> Unit,
     onOpenNotes: () -> Unit,
     onDiscard: () -> Unit,
     onFinish: () -> Unit
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
+    val unitLabel = s.weightUnitShort(weightUnit)
     var elapsedSec by remember(sessionId) {
         mutableIntStateOf(((System.currentTimeMillis() - startedAt) / 1000L).toInt().coerceAtLeast(0))
     }
@@ -1392,6 +1653,12 @@ private fun ActiveSessionTelemetryBar(
         animationSpec = MotionSpecs.snappySpring(),
         label = "session_progress"
     )
+    val dispTonnage = if (weightUnit == WeightUnit.LB) {
+        (totalTonnageKg * WeightUnitConverter.KG_TO_LB).toInt()
+    } else totalTonnageKg
+    val telemetryTxt = s.workout.telemetryLine(elapsedSec / 60, doneSets, totalSets, dispTonnage).let { raw ->
+        if (weightUnit == WeightUnit.LB) raw.replace(s.common.kg, unitLabel) else raw
+    }
 
     Surface(
         modifier = Modifier
@@ -1399,7 +1666,7 @@ private fun ActiveSessionTelemetryBar(
             .padding(horizontal = 16.dp, vertical = 4.dp),
         shape = RoundedCornerShape(18.dp),
         color = p.surface,
-        border = BorderStroke(0.8.dp, p.lineStrong)
+        border = BorderStroke(0.8.dp, if (isDeload) p.warning.copy(alpha = 0.65f) else p.lineStrong)
     ) {
         Column(modifier = Modifier.clip(RoundedCornerShape(18.dp))) {
             Row(
@@ -1410,36 +1677,68 @@ private fun ActiveSessionTelemetryBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isDeload) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(p.warning.copy(alpha = 0.2f))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(s.coaching.deloadBadge, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = p.warning)
+                            }
+                        }
+                        if (readinessScore != null) {
+                            Text(
+                                text = s.coaching.readinessBadgeShort(readinessScore),
+                                fontSize = 10.sp,
+                                color = p.ink3,
+                                style = ForgeTheme.tabular
+                            )
+                        }
+                    }
                     Text(
-                        text = title,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = p.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = s.workout.telemetryLine(elapsedSec / 60, doneSets, totalSets, totalTonnage),
+                        text = telemetryTxt,
                         fontSize = 11.sp,
                         color = p.ink2,
                         style = ForgeTheme.tabular
                     )
                 }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onOpenNotes, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onOpenExerciseTimer, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.AvTimer,
+                            contentDescription = s.coaching.exerciseTimerContentDesc,
+                            tint = p.ink2,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(onClick = onOpenNotes, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.EditNote,
                             contentDescription = s.workout.notesContentDesc,
                             tint = if (hasNotes) p.accent else p.ink2,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     TextButton(
                         onClick = onDiscard,
-                        contentPadding = PaddingValues(horizontal = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp)
                     ) {
                         Text(s.workout.discardShort, color = p.danger, fontSize = 12.sp)
                     }
@@ -1447,7 +1746,7 @@ private fun ActiveSessionTelemetryBar(
                         onClick = onFinish,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(s.workout.finishWorkoutBtn, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
@@ -1463,7 +1762,7 @@ private fun ActiveSessionTelemetryBar(
                     modifier = Modifier
                         .fillMaxWidth(animPct)
                         .height(3.dp)
-                        .background(p.accent)
+                        .background(if (isDeload) p.warning else p.accent)
                 )
             }
         }
@@ -1569,15 +1868,25 @@ fun InlineBarbellBottomSheet(
     stepKg: Float,
     availablePlates: List<PlateSpec>,
     exerciseName: String,
+    weightUnit: WeightUnit = WeightUnit.KG,
     onDismiss: () -> Unit
 ) {
     val p = ForgeTheme.palette
-    var weight by remember { mutableStateOf(initialWeightKg.coerceAtLeast(barbellWeightKg)) }
-    val solved = remember(weight, barbellWeightKg, availablePlates) {
-        BarbellPlateSolver.solveForTotalWeight(weight, barbellWeightKg, availablePlates)
+    val s = ForgeTheme.strings
+    val unitLabel = s.weightUnitShort(weightUnit)
+    val barDisp = WeightUnitConverter.displayBarbell(barbellWeightKg, weightUnit)
+    val stepDisp = WeightUnitConverter.displayStep(stepKg, weightUnit)
+    val platesDisp = remember(availablePlates, weightUnit) {
+        WeightUnitConverter.platesForUnit(availablePlates, weightUnit)
     }
-    val warmups = remember(weight, barbellWeightKg, stepKg, availablePlates) {
-        BarbellPlateSolver.buildWarmupSets(weight, barbellWeightKg, stepKg, availablePlates)
+    var weight by remember(weightUnit) {
+        mutableStateOf(WeightUnitConverter.toDisplay(initialWeightKg, weightUnit).coerceAtLeast(barDisp))
+    }
+    val solved = remember(weight, barDisp, platesDisp) {
+        BarbellPlateSolver.solveForTotalWeight(weight, barDisp, platesDisp)
+    }
+    val warmups = remember(weight, barDisp, stepDisp, platesDisp) {
+        BarbellPlateSolver.buildWarmupSets(weight, barDisp, stepDisp, platesDisp)
     }
 
     ModalBottomSheet(
@@ -1605,7 +1914,7 @@ fun InlineBarbellBottomSheet(
                         .clip(RoundedCornerShape(13.dp))
                         .background(p.surfaceElevated)
                         .border(0.8.dp, p.lineStrong, RoundedCornerShape(13.dp))
-                        .clickable { weight = (weight - stepKg).coerceAtLeast(barbellWeightKg) },
+                        .clickable { weight = (weight - stepDisp).coerceAtLeast(barDisp) },
                     contentAlignment = Alignment.Center
                 ) {
                     Text("−", fontSize = 20.sp, color = p.ink, fontWeight = FontWeight.Medium)
@@ -1621,7 +1930,7 @@ fun InlineBarbellBottomSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "${BarbellPlateSolver.formatWeightShort(weight)} ${ForgeTheme.strings.common.kg}",
+                        text = "${BarbellPlateSolver.formatWeightShort(weight)} $unitLabel",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = p.ink,
@@ -1635,15 +1944,15 @@ fun InlineBarbellBottomSheet(
                         .clip(RoundedCornerShape(13.dp))
                         .background(p.surfaceElevated)
                         .border(0.8.dp, p.lineStrong, RoundedCornerShape(13.dp))
-                        .clickable { weight += stepKg },
+                        .clickable { weight += stepDisp },
                     contentAlignment = Alignment.Center
                 ) {
                     Text("+", fontSize = 20.sp, color = p.ink, fontWeight = FontWeight.Medium)
                 }
             }
 
-            BarbellVisualizerCard(plateLoad = solved)
-            WarmupSetsList(warmups = warmups)
+            BarbellVisualizerCard(plateLoad = solved, weightUnit = weightUnit)
+            WarmupSetsList(warmups = warmups, weightUnit = weightUnit)
         }
     }
 }
