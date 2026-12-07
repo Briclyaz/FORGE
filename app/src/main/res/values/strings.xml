@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">FORGE</string>
+    <string name="widget_workout_label">FORGE · Тренировка</string>
+    <string name="widget_workout_desc">Следующий день программы, серия недель и быстрый старт</string>
+    <string name="widget_tracker_label">FORGE · Дневник</string>
+    <string name="widget_tracker_desc">Ккал, белок, шаги и быстрые кнопки +250 мл и +1000 шагов</string>
 </resources>

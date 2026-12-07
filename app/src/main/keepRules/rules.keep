@@ -11,4 +11,7 @@
 -keep class com.example.forge.data.local.entity.** { *; }
 -keep class com.example.forge.data.preferences.UserPreferences { *; }
 -keep class com.example.forge.domain.export.FullBackupPayload { *; }
+-keep class com.example.forge.domain.export.ProgramSharePayload { *; }
 -keep class com.example.forge.domain.math.PlateSpec { *; }
+-keep class com.example.forge.worker.** { *; }
+-keep class com.example.forge.widget.** { *; }

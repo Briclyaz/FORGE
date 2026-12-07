@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.forge"
         minSdk = 31
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.5.1 BETA"
+        versionCode = 9
+        versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -87,6 +87,12 @@ dependencies {
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.serialization.json)
+
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.health.connect.client)
+    implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.glance.material3)
+    implementation(libs.androidx.documentfile)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

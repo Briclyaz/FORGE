@@ -1,5 +1,8 @@
 package com.example.forge.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,8 +34,10 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
@@ -42,6 +47,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import com.example.forge.ui.components.ExerciseAnimatedPreview
 import com.example.forge.ui.components.ExerciseThumbnail
@@ -60,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,7 +155,22 @@ private fun ProgramsListPane(
 ) {
     val p = ForgeTheme.palette
     val s = ForgeTheme.strings
+    val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
+
+    val importProgramLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.onSuccess { raw ->
+                if (!raw.isNullOrBlank()) vm.importProgramJson(raw)
+            }.onFailure {
+                vm.emitToast(s.ecosystem.programImportErrorToast)
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -156,17 +178,39 @@ private fun ProgramsListPane(
         contentPadding = PaddingValues(bottom = 116.dp)
     ) {
         item {
-            Button(
-                onClick = { showCreateDialog = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(s.catalog.createCustomProgramBtn, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Button(
+                    onClick = { showCreateDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = s.catalog.createCustomProgramBtn,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = { importProgramLauncher.launch(arrayOf("application/json", "*/*")) },
+                    modifier = Modifier.height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = p.accent, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(s.ecosystem.programImportBtn, color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
@@ -262,6 +306,17 @@ private fun ProgramsListPane(
                             Icon(Icons.Rounded.Edit, contentDescription = null, tint = p.ink, modifier = Modifier.size(14.dp))
                             Text(s.catalog.builderBtn, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink)
                         }
+                    }
+
+                    IconButton(
+                        onClick = { vm.shareProgram(context, prog) },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.surfaceElevated)
+                            .border(1.dp, p.lineStrong, RoundedCornerShape(10.dp))
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = s.ecosystem.programShareContentDesc, tint = p.accent, modifier = Modifier.size(16.dp))
                     }
 
                     IconButton(

@@ -54,7 +54,8 @@ data class AppStrings(
     val toast: ToastStrings,
     val updates: UpdateStrings,
     val coaching: CoachingStrings,
-    val analytics: AnalyticsStrings
+    val analytics: AnalyticsStrings,
+    val ecosystem: EcosystemStrings
 ) {
     fun exerciseName(ex: ExerciseEntity): String =
         ExerciseCatalogI18n.exerciseName(ex, language)
@@ -742,4 +743,57 @@ data class AnalyticsStrings(
     val mealPresetQuickTemplatesLabel: String,
     val mealPresetAddedToast: (name: String, kcal: Int) -> String,
     val mealPresetSavedToast: String
+)
+
+data class EcosystemStrings(
+    val healthConnectTitle: String,
+    val healthConnectSubtitle: String,
+    val healthConnectToggle: String,
+    val healthConnectStatusConnected: String,
+    val healthConnectStatusAvailable: String,
+    val healthConnectStatusNotInstalled: String,
+    val healthConnectStatusUnsupported: String,
+    val healthConnectGrantBtn: String,
+    val healthConnectSyncNowBtn: String,
+    val healthConnectSyncSuccess: (daysUpdated: Int) -> String,
+    val healthConnectSyncEmpty: String,
+    val healthConnectSyncError: String,
+    val healthConnectPermissionsDenied: String,
+    val autoBackupTitle: String,
+    val autoBackupToggle: String,
+    val autoBackupFolderNotSet: String,
+    val autoBackupFolderSelected: String,
+    val autoBackupChooseFolderBtn: String,
+    val autoBackupRunNowBtn: String,
+    val autoBackupLastRun: (dateStr: String) -> String,
+    val autoBackupSuccessToast: String,
+    val autoBackupErrorToast: String,
+    val programShareContentDesc: String,
+    val programShareChooserTitle: String,
+    val programShareErrorToast: String,
+    val programImportBtn: String,
+    val programImportedToast: (name: String) -> String,
+    val programImportErrorToast: String,
+    val remindersTitle: String,
+    val remindersWorkoutToggle: String,
+    val remindersWorkoutDaysLabel: String,
+    val remindersTimeLabel: (hour: Int, minute: Int) -> String,
+    val remindersEveningToggle: String,
+    val remindersChannelName: String,
+    val remindersChannelDesc: String,
+    val reminderWorkoutNotifTitle: String,
+    val reminderWorkoutNotifBody: String,
+    val reminderEveningNotifTitle: String,
+    val reminderEveningNotifBody: String,
+    val widgetNextWorkout: String,
+    val widgetFreeWorkout: String,
+    val widgetStartBtn: String,
+    val widgetTodayHeader: String,
+    val widgetAddWaterBtn: String,
+    val widgetAddStepsBtn: String,
+    val widgetKcalLabel: (kcal: Int, target: Int) -> String,
+    val widgetProteinShort: (grams: Int) -> String,
+    val widgetStepsShort: (steps: Int) -> String,
+    val widgetWaterShort: (liters: String) -> String,
+    val widgetStreakShort: (weeks: Int, done: Int, target: Int) -> String
 )

@@ -7,6 +7,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.forge.BuildConfig
 import com.example.forge.ForgeApp
+import com.example.forge.data.backup.AutoBackupManager
+import com.example.forge.data.health.HealthConnectManager
 import com.example.forge.data.local.entity.BodyMeasurementEntity
 import com.example.forge.data.local.entity.DailyTrackerEntity
 import com.example.forge.data.local.entity.ExerciseEntity
@@ -26,6 +28,7 @@ import com.example.forge.data.preferences.UserPreferences
 import com.example.forge.data.update.GitHubUpdateManager
 import com.example.forge.data.update.UpdateCheckResult
 import com.example.forge.data.update.UpdateReleaseInfo
+import com.example.forge.domain.export.ProgramShareEngine
 import com.example.forge.domain.i18n.AppLanguage
 import com.example.forge.domain.i18n.AppStrings
 import com.example.forge.domain.i18n.StringsRegistry
@@ -54,6 +57,8 @@ import com.example.forge.service.ExerciseTimerController
 import com.example.forge.service.ExerciseTimerState
 import com.example.forge.service.RestTimerController
 import com.example.forge.service.RestTimerState
+import com.example.forge.widget.ForgeWidgetUpdater
+import com.example.forge.worker.ReminderScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -182,6 +187,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         launchStartupUpdateCheck()
+        viewModelScope.launch {
+            val initialPrefs = repo.prefs.preferencesFlow.first()
+            if (initialPrefs.healthConnectEnabled) {
+                syncHealthConnectNow(silent = true)
+            }
+        }
         viewModelScope.launch {
             combine(activeSession, completedSessions) { active, _ ->
                 active?.exercises?.map { it.exercise.id }.orEmpty()
@@ -423,9 +434,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             repo.completeSession(sess.session.id)
-            lastFinishedSession = sess.copy(
+            val finishedSnapshot = sess.copy(
                 session = sess.session.copy(isCompleted = true, finishedAt = now)
             )
+            lastFinishedSession = finishedSnapshot
             _finishSummary.value = WorkoutFinishSummary(
                 sessionId = sess.session.id,
                 title = sess.session.title,
@@ -435,6 +447,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 newPrCount = _sessionPrCount.value
             )
             _sessionPrCount.value = 0
+            ForgeWidgetUpdater.refreshAll(app)
+            if (preferences.value.healthConnectEnabled) {
+                HealthConnectManager.writeWorkoutSession(app, finishedSnapshot)
+            }
         }
     }
 
@@ -474,6 +490,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setActiveProgram(programId: String) {
         viewModelScope.launch {
             repo.setActiveProgram(programId)
+            ForgeWidgetUpdater.refreshAll(app)
             emitToast(s().toast.activeProgramUpdated)
         }
     }
@@ -695,7 +712,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ==================== TRACKER & MEASUREMENTS ====================
 
     fun saveTrackerDay(day: DailyTrackerEntity) {
-        viewModelScope.launch { repo.saveTrackerDay(day) }
+        viewModelScope.launch {
+            repo.saveTrackerDay(day)
+            ForgeWidgetUpdater.refreshAll(app)
+        }
     }
 
     fun addQuickSteps(epochDay: Long, existing: DailyTrackerEntity?, deltaSteps: Int) {
@@ -703,6 +723,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val updated = current.copy(steps = (current.steps ?: 0) + deltaSteps)
         viewModelScope.launch {
             repo.saveTrackerDay(updated)
+            ForgeWidgetUpdater.refreshAll(app)
             emitToast(s().toast.stepsAdded(deltaSteps))
         }
     }
@@ -777,6 +798,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun applyMealPresetToDay(epochDay: Long, existing: DailyTrackerEntity?, preset: MealPresetEntity) {
         viewModelScope.launch {
             repo.applyMealPresetToDay(epochDay, existing, preset)
+            ForgeWidgetUpdater.refreshAll(app)
             val kcal = BodyMetricsEngine.calcKcal(preset.proteinG, preset.fatG, preset.carbsG)
             emitToast(s().analytics.mealPresetAddedToast(preset.name, kcal))
         }
@@ -807,6 +829,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun setLanguage(language: AppLanguage, showToast: Boolean = true) {
         viewModelScope.launch {
             repo.prefs.update { it.copy(language = language) }
+            ForgeWidgetUpdater.refreshAll(app)
             if (showToast) {
                 emitToast(StringsRegistry.get(language).toast.languageSwitched(language.nativeName))
             }
@@ -903,8 +926,109 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setThemeMode(mode: ThemeMode) = updatePreferences { it.copy(themeMode = mode) }
-    fun setAccent(accent: AccentOption) = updatePreferences { it.copy(accentOption = accent) }
+    fun setAccent(accent: AccentOption) {
+        viewModelScope.launch {
+            repo.prefs.update { it.copy(accentOption = accent) }
+            ForgeWidgetUpdater.refreshAll(app)
+        }
+    }
     fun setWeightUnit(unit: WeightUnit) = updatePreferences { it.copy(weightUnit = unit) }
+
+    // ==================== ECOSYSTEM (HEALTH CONNECT, SAF AUTO-BACKUP, PROGRAM SHARE, REMINDERS) ====================
+
+    fun shareProgram(context: Context, program: ProgramWithDays) {
+        viewModelScope.launch {
+            val strings = s()
+            val exById = exercises.value.associateBy { it.id }
+            val ok = withContext(Dispatchers.IO) {
+                ProgramShareEngine.shareProgramFile(
+                    context = context,
+                    programWithDays = program,
+                    allExercisesById = exById,
+                    chooserTitle = strings.ecosystem.programShareChooserTitle
+                )
+            }
+            if (!ok) emitToast(strings.ecosystem.programShareErrorToast)
+        }
+    }
+
+    fun importProgramJson(rawJson: String) {
+        viewModelScope.launch {
+            val strings = s()
+            runCatching { repo.importSharedProgram(rawJson) }
+                .onSuccess { importedName ->
+                    emitToast(strings.ecosystem.programImportedToast(importedName))
+                }
+                .onFailure {
+                    emitToast(strings.ecosystem.programImportErrorToast)
+                }
+        }
+    }
+
+    fun setHealthConnectEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.prefs.update { it.copy(healthConnectEnabled = enabled) }
+            if (enabled) {
+                syncHealthConnectNow(silent = false)
+            }
+        }
+    }
+
+    fun syncHealthConnectNow(silent: Boolean = false) {
+        viewModelScope.launch {
+            val strings = s()
+            val res = HealthConnectManager.syncRecentDaysToTracker(app, repo)
+            if (res.daysUpdated > 0) {
+                ForgeWidgetUpdater.refreshAll(app)
+            }
+            if (!silent) {
+                val msg = when {
+                    !res.success -> strings.ecosystem.healthConnectSyncError
+                    res.daysUpdated > 0 -> strings.ecosystem.healthConnectSyncSuccess(res.daysUpdated)
+                    else -> strings.ecosystem.healthConnectSyncEmpty
+                }
+                emitToast(msg)
+            }
+        }
+    }
+
+    fun onAutoBackupFolderSelected(treeUri: Uri) {
+        viewModelScope.launch {
+            AutoBackupManager.persistTreePermission(app, treeUri)
+            val uriStr = treeUri.toString()
+            repo.prefs.update {
+                it.copy(autoBackupTreeUri = uriStr, autoBackupEnabled = true)
+            }
+            AutoBackupManager.syncSchedule(app, enabled = true, treeUriString = uriStr)
+            val ok = AutoBackupManager.performBackupToTree(app, repo, uriStr)
+            emitToast(if (ok) s().ecosystem.autoBackupSuccessToast else s().ecosystem.autoBackupErrorToast)
+        }
+    }
+
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val uriStr = preferences.value.autoBackupTreeUri
+            val actualEnabled = enabled && uriStr.isNotBlank()
+            repo.prefs.update { it.copy(autoBackupEnabled = actualEnabled) }
+            AutoBackupManager.syncSchedule(app, actualEnabled, uriStr)
+        }
+    }
+
+    fun runAutoBackupNow() {
+        viewModelScope.launch {
+            val uriStr = preferences.value.autoBackupTreeUri
+            val ok = AutoBackupManager.performBackupToTree(app, repo, uriStr)
+            emitToast(if (ok) s().ecosystem.autoBackupSuccessToast else s().ecosystem.autoBackupErrorToast)
+        }
+    }
+
+    fun updateReminderSettings(transform: (UserPreferences) -> UserPreferences) {
+        viewModelScope.launch {
+            repo.prefs.update(transform)
+            val updated = repo.prefs.preferencesFlow.first()
+            ReminderScheduler.sync(app, updated)
+        }
+    }
 
     fun updateProgramDeloadEveryWeeks(programId: String, weeks: Int) {
         viewModelScope.launch {

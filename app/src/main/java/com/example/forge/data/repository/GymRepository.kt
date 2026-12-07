@@ -23,6 +23,7 @@ import com.example.forge.data.media.ProgressPhotoStore
 import com.example.forge.data.preferences.UserPreferencesRepository
 import com.example.forge.domain.export.ExportEngine
 import com.example.forge.domain.export.FullBackupPayload
+import com.example.forge.domain.export.ProgramShareEngine
 import com.example.forge.domain.i18n.AppLanguage
 import com.example.forge.domain.math.BarbellPlateSolver
 import com.example.forge.domain.math.GeneratedDayDraft
@@ -812,6 +813,42 @@ class GymRepository(
             language = language,
             weightUnit = weightUnit
         )
+    }
+
+    suspend fun importSharedProgram(rawJson: String): String {
+        val payload = ProgramShareEngine.decodeProgramJson(rawJson)
+        if (payload.customExercises.isNotEmpty()) {
+            val normalizedCustom = payload.customExercises.map { it.copy(isCustom = true) }
+            exerciseDao.insertAllIgnore(normalizedCustom)
+        }
+        val knownExIds = exerciseDao.getAll().map { it.id }.toSet()
+
+        val newProgId = UUID.randomUUID().toString()
+        val importedName = payload.program.name.trim().ifBlank { "FORGE Program" }
+        programDao.upsertProgram(
+            payload.program.copy(
+                id = newProgId,
+                name = importedName,
+                isActive = false,
+                isBuiltIn = false,
+                createdAt = System.currentTimeMillis()
+            )
+        )
+
+        val dayIdMap = mutableMapOf<String, String>()
+        val remappedDays = payload.days.map { d ->
+            val newDayId = UUID.randomUUID().toString()
+            dayIdMap[d.id] = newDayId
+            d.copy(id = newDayId, programId = newProgId)
+        }
+        val remappedTemplates = payload.templates.mapNotNull { t ->
+            val newDayId = dayIdMap[t.programDayId] ?: return@mapNotNull null
+            if (t.exerciseId !in knownExIds) return@mapNotNull null
+            t.copy(id = UUID.randomUUID().toString(), programDayId = newDayId)
+        }
+        if (remappedDays.isNotEmpty()) programDao.upsertDays(remappedDays)
+        if (remappedTemplates.isNotEmpty()) programDao.upsertTemplateExercises(remappedTemplates)
+        return importedName
     }
 
     suspend fun resetAllData() {

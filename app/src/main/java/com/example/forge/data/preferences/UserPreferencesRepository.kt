@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.forge.BuildConfig
@@ -57,7 +58,18 @@ data class UserPreferences(
     val skippedUpdateTag: String = "",
     val keepScreenOnDuringWorkout: Boolean = false,
     val weightUnit: WeightUnit = WeightUnit.KG,
-    val enableReadinessCheckIn: Boolean = true
+    val enableReadinessCheckIn: Boolean = true,
+    val healthConnectEnabled: Boolean = false,
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupTreeUri: String = "",
+    val lastAutoBackupAt: Long = 0L,
+    val workoutReminderEnabled: Boolean = false,
+    val workoutReminderDaysCsv: String = "1,3,5",
+    val workoutReminderHour: Int = 18,
+    val workoutReminderMinute: Int = 0,
+    val eveningTrackerReminderEnabled: Boolean = false,
+    val eveningTrackerReminderHour: Int = 21,
+    val eveningTrackerReminderMinute: Int = 0
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -96,6 +108,17 @@ class UserPreferencesRepository(private val context: Context) {
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val WEIGHT_UNIT = stringPreferencesKey("weight_unit")
         val ENABLE_READINESS_CHECKIN = booleanPreferencesKey("enable_readiness_checkin")
+        val HEALTH_CONNECT_ENABLED = booleanPreferencesKey("health_connect_enabled")
+        val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val AUTO_BACKUP_TREE_URI = stringPreferencesKey("auto_backup_tree_uri")
+        val LAST_AUTO_BACKUP_AT = longPreferencesKey("last_auto_backup_at")
+        val WORKOUT_REMINDER_ENABLED = booleanPreferencesKey("workout_reminder_enabled")
+        val WORKOUT_REMINDER_DAYS = stringPreferencesKey("workout_reminder_days")
+        val WORKOUT_REMINDER_HOUR = intPreferencesKey("workout_reminder_hour")
+        val WORKOUT_REMINDER_MINUTE = intPreferencesKey("workout_reminder_minute")
+        val EVENING_REMINDER_ENABLED = booleanPreferencesKey("evening_reminder_enabled")
+        val EVENING_REMINDER_HOUR = intPreferencesKey("evening_reminder_hour")
+        val EVENING_REMINDER_MINUTE = intPreferencesKey("evening_reminder_minute")
     }
 
     private val defaultChannel = UpdateChannel.defaultForVersion(BuildConfig.VERSION_NAME)
@@ -133,7 +156,18 @@ class UserPreferencesRepository(private val context: Context) {
         skippedUpdateTag = p[Keys.SKIPPED_UPDATE_TAG] ?: "",
         keepScreenOnDuringWorkout = p[Keys.KEEP_SCREEN_ON] ?: false,
         weightUnit = enumOr(p[Keys.WEIGHT_UNIT], WeightUnit.KG),
-        enableReadinessCheckIn = p[Keys.ENABLE_READINESS_CHECKIN] ?: true
+        enableReadinessCheckIn = p[Keys.ENABLE_READINESS_CHECKIN] ?: true,
+        healthConnectEnabled = p[Keys.HEALTH_CONNECT_ENABLED] ?: false,
+        autoBackupEnabled = p[Keys.AUTO_BACKUP_ENABLED] ?: false,
+        autoBackupTreeUri = p[Keys.AUTO_BACKUP_TREE_URI] ?: "",
+        lastAutoBackupAt = p[Keys.LAST_AUTO_BACKUP_AT] ?: 0L,
+        workoutReminderEnabled = p[Keys.WORKOUT_REMINDER_ENABLED] ?: false,
+        workoutReminderDaysCsv = p[Keys.WORKOUT_REMINDER_DAYS] ?: "1,3,5",
+        workoutReminderHour = p[Keys.WORKOUT_REMINDER_HOUR] ?: 18,
+        workoutReminderMinute = p[Keys.WORKOUT_REMINDER_MINUTE] ?: 0,
+        eveningTrackerReminderEnabled = p[Keys.EVENING_REMINDER_ENABLED] ?: false,
+        eveningTrackerReminderHour = p[Keys.EVENING_REMINDER_HOUR] ?: 21,
+        eveningTrackerReminderMinute = p[Keys.EVENING_REMINDER_MINUTE] ?: 0
     )
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map(::fromPrefs)
@@ -175,6 +209,17 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.KEEP_SCREEN_ON] = updated.keepScreenOnDuringWorkout
             prefs[Keys.WEIGHT_UNIT] = updated.weightUnit.name
             prefs[Keys.ENABLE_READINESS_CHECKIN] = updated.enableReadinessCheckIn
+            prefs[Keys.HEALTH_CONNECT_ENABLED] = updated.healthConnectEnabled
+            prefs[Keys.AUTO_BACKUP_ENABLED] = updated.autoBackupEnabled
+            prefs[Keys.AUTO_BACKUP_TREE_URI] = updated.autoBackupTreeUri
+            prefs[Keys.LAST_AUTO_BACKUP_AT] = updated.lastAutoBackupAt
+            prefs[Keys.WORKOUT_REMINDER_ENABLED] = updated.workoutReminderEnabled
+            prefs[Keys.WORKOUT_REMINDER_DAYS] = updated.workoutReminderDaysCsv
+            prefs[Keys.WORKOUT_REMINDER_HOUR] = updated.workoutReminderHour
+            prefs[Keys.WORKOUT_REMINDER_MINUTE] = updated.workoutReminderMinute
+            prefs[Keys.EVENING_REMINDER_ENABLED] = updated.eveningTrackerReminderEnabled
+            prefs[Keys.EVENING_REMINDER_HOUR] = updated.eveningTrackerReminderHour
+            prefs[Keys.EVENING_REMINDER_MINUTE] = updated.eveningTrackerReminderMinute
         }
     }
 

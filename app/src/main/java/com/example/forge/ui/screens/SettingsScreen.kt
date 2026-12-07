@@ -28,11 +28,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,6 +54,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,6 +73,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.forge.BuildConfig
+import com.example.forge.data.health.HealthConnectAvailability
+import com.example.forge.data.health.HealthConnectManager
 import com.example.forge.data.local.entity.GymProfileEntity
 import com.example.forge.data.preferences.UserPreferences
 import com.example.forge.domain.i18n.AppLanguage
@@ -82,8 +91,14 @@ import com.example.forge.ui.UpdateUiState
 import com.example.forge.ui.components.ForgeCard
 import com.example.forge.ui.components.SegmentedRow
 import com.example.forge.ui.theme.ForgeTheme
+import com.example.forge.worker.ReminderScheduler
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -166,6 +181,30 @@ private fun SettingsMainPane(
                     if (txt != null) vm.importJsonString(txt)
                 }.onFailure { vm.emitToast(s.toast.fileOpenError) }
             }
+        }
+    }
+
+    val autoBackupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) {
+            vm.onAutoBackupFolderSelected(uri)
+        }
+    }
+
+    val hcAvailability = remember(context) { HealthConnectManager.checkAvailability(context) }
+    var hcPermissionsGranted by remember { mutableStateOf(false) }
+    LaunchedEffect(hcAvailability, prefs.healthConnectEnabled) {
+        hcPermissionsGranted = HealthConnectManager.hasAllPermissions(context)
+    }
+
+    val hcPermissionLauncher = rememberLauncherForActivityResult(
+        contract = HealthConnectManager.createPermissionContract()
+    ) { grantedSet ->
+        val allGranted = grantedSet.containsAll(HealthConnectManager.REQUIRED_PERMISSIONS)
+        hcPermissionsGranted = allGranted
+        if (allGranted) {
+            vm.setHealthConnectEnabled(true)
+        } else {
+            vm.emitToast(s.ecosystem.healthConnectPermissionsDenied)
         }
     }
 
@@ -386,8 +425,179 @@ private fun SettingsMainPane(
             }
         }
 
-        // Export / Import
+        // Android Health Connect
         item {
+            val eco = s.ecosystem
+            val statusText = when {
+                hcAvailability == HealthConnectAvailability.NOT_SUPPORTED -> eco.healthConnectStatusUnsupported
+                hcAvailability == HealthConnectAvailability.NOT_INSTALLED -> eco.healthConnectStatusNotInstalled
+                hcPermissionsGranted -> eco.healthConnectStatusConnected
+                else -> eco.healthConnectStatusAvailable
+            }
+            val statusColor = when {
+                hcAvailability != HealthConnectAvailability.AVAILABLE -> p.ink3
+                hcPermissionsGranted -> p.success
+                else -> p.accent
+            }
+            ForgeCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.FavoriteBorder, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp))
+                        Text(eco.healthConnectTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(statusColor.copy(alpha = 0.16f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(statusText, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = statusColor)
+                    }
+                }
+                Text(eco.healthConnectSubtitle, fontSize = 11.sp, color = p.ink3, modifier = Modifier.padding(top = 4.dp))
+                if (hcAvailability == HealthConnectAvailability.AVAILABLE) {
+                    Spacer(Modifier.height(8.dp))
+                    ToggleSettingRow(eco.healthConnectToggle, prefs.healthConnectEnabled && hcPermissionsGranted) { enable ->
+                        if (enable && !hcPermissionsGranted) {
+                            hcPermissionLauncher.launch(HealthConnectManager.REQUIRED_PERMISSIONS)
+                        } else {
+                            vm.setHealthConnectEnabled(enable)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (!hcPermissionsGranted) {
+                        OutlinedButton(
+                            onClick = { hcPermissionLauncher.launch(HealthConnectManager.REQUIRED_PERMISSIONS) },
+                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(eco.healthConnectGrantBtn, color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { vm.syncHealthConnectNow(silent = false) },
+                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Sync, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(eco.healthConnectSyncNowBtn, color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Scheduled Local Reminders
+        item {
+            val eco = s.ecosystem
+            val locale = remember(s.language) { Locale.forLanguageTag(s.language.localeTag) }
+            val selectedDays = remember(prefs.workoutReminderDaysCsv) {
+                ReminderScheduler.parseDaysCsv(prefs.workoutReminderDaysCsv)
+            }
+            ForgeCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp))
+                    Text(eco.remindersTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                }
+                Spacer(Modifier.height(8.dp))
+                ToggleSettingRow(eco.remindersWorkoutToggle, prefs.workoutReminderEnabled) { enabled ->
+                    vm.updateReminderSettings { it.copy(workoutReminderEnabled = enabled) }
+                }
+                if (prefs.workoutReminderEnabled) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(eco.remindersWorkoutDaysLabel, fontSize = 11.sp, color = p.ink3)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        DayOfWeek.entries.forEach { dow ->
+                            val active = dow.value in selectedDays
+                            val label = dow.getDisplayName(TextStyle.SHORT, locale).take(2).uppercase(locale)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (active) p.accentSoft else p.surfaceElevated)
+                                    .border(
+                                        0.8.dp,
+                                        if (active) p.accent else p.line,
+                                        RoundedCornerShape(9.dp)
+                                    )
+                                    .clickable {
+                                        val next = if (active) selectedDays - dow.value else selectedDays + dow.value
+                                        if (next.isNotEmpty()) {
+                                            vm.updateReminderSettings {
+                                                it.copy(workoutReminderDaysCsv = ReminderScheduler.formatDaysCsv(next))
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) p.accent else p.ink2
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    ReminderTimeStepperRow(
+                        timeText = eco.remindersTimeLabel(prefs.workoutReminderHour, prefs.workoutReminderMinute),
+                        onMinusHour = {
+                            val nextH = (prefs.workoutReminderHour + 23) % 24
+                            vm.updateReminderSettings { it.copy(workoutReminderHour = nextH) }
+                        },
+                        onPlusHour = {
+                            val nextH = (prefs.workoutReminderHour + 1) % 24
+                            vm.updateReminderSettings { it.copy(workoutReminderHour = nextH) }
+                        }
+                    )
+                }
+
+                if (prefs.enableNutritionTracker) {
+                    Spacer(Modifier.height(6.dp))
+                    ToggleSettingRow(eco.remindersEveningToggle, prefs.eveningTrackerReminderEnabled) { enabled ->
+                        vm.updateReminderSettings { it.copy(eveningTrackerReminderEnabled = enabled) }
+                    }
+                    if (prefs.eveningTrackerReminderEnabled) {
+                        Spacer(Modifier.height(6.dp))
+                        ReminderTimeStepperRow(
+                            timeText = eco.remindersTimeLabel(prefs.eveningTrackerReminderHour, prefs.eveningTrackerReminderMinute),
+                            onMinusHour = {
+                                val nextH = (prefs.eveningTrackerReminderHour + 23) % 24
+                                vm.updateReminderSettings { it.copy(eveningTrackerReminderHour = nextH) }
+                            },
+                            onPlusHour = {
+                                val nextH = (prefs.eveningTrackerReminderHour + 1) % 24
+                                vm.updateReminderSettings { it.copy(eveningTrackerReminderHour = nextH) }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Export / Import + Scheduled SAF Auto-Backup
+        item {
+            val eco = s.ecosystem
+            val hasFolder = prefs.autoBackupTreeUri.isNotBlank()
+            val backupFmt = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
             ForgeCard {
                 Text(s.settings.dataBackupTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
                 Spacer(Modifier.height(10.dp))
@@ -412,7 +622,63 @@ private fun SettingsMainPane(
                         shape = RoundedCornerShape(12.dp)
                     ) { Text(s.settings.importJsonBtn, color = p.ink, fontSize = 12.sp) }
                 }
-                Spacer(Modifier.height(8.dp))
+
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.surfaceElevated)
+                        .border(0.8.dp, p.lineStrong, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(eco.autoBackupTitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
+                    ToggleSettingRow(eco.autoBackupToggle, prefs.autoBackupEnabled && hasFolder) { enabled ->
+                        if (enabled && !hasFolder) {
+                            autoBackupFolderLauncher.launch(null)
+                        } else {
+                            vm.setAutoBackupEnabled(enabled)
+                        }
+                    }
+                    Text(
+                        text = if (hasFolder) eco.autoBackupFolderSelected else eco.autoBackupFolderNotSet,
+                        fontSize = 11.sp,
+                        color = if (hasFolder) p.accent else p.ink3
+                    )
+                    if (prefs.lastAutoBackupAt > 0L) {
+                        Text(
+                            text = eco.autoBackupLastRun(backupFmt.format(Date(prefs.lastAutoBackupAt))),
+                            fontSize = 10.sp,
+                            color = p.ink3,
+                            style = ForgeTheme.tabular
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { autoBackupFolderLauncher.launch(null) },
+                            modifier = Modifier.weight(1f).height(38.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = p.accent, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(eco.autoBackupChooseFolderBtn, color = p.ink, fontSize = 11.sp)
+                        }
+                        if (hasFolder) {
+                            OutlinedButton(
+                                onClick = { vm.runAutoBackupNow() },
+                                modifier = Modifier.weight(1f).height(38.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Text(eco.autoBackupRunNowBtn, color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = { showResetConfirm = true },
                     modifier = Modifier.fillMaxWidth().height(40.dp),
@@ -842,4 +1108,36 @@ private fun GymProfileEditorDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(s.common.cancel, color = p.ink2) } }
     )
+}
+
+@Composable
+private fun ReminderTimeStepperRow(
+    timeText: String,
+    onMinusHour: () -> Unit,
+    onPlusHour: () -> Unit
+) {
+    val p = ForgeTheme.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(p.surfaceElevated)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onMinusHour, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Rounded.Remove, contentDescription = null, tint = p.ink2, modifier = Modifier.size(16.dp))
+        }
+        Text(
+            text = timeText,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = p.ink,
+            style = ForgeTheme.tabular
+        )
+        IconButton(onClick = onPlusHour, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Rounded.Add, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
+        }
+    }
 }
